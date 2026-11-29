@@ -1,0 +1,220 @@
+import AppKit
+import ServiceManagement
+
+@main
+enum ADHESIVASMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    static private(set) weak var shared: AppDelegate?
+
+    private var controllers: [UUID: StickyController] = [:]
+    private var statusItem: NSStatusItem!
+    private var syncTimer: Timer?
+    private var hidden = false
+    private var cascade = 0
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppDelegate.shared = self
+        buildMainMenu()
+        buildStatusItem()
+
+        HotKeys.shared.install()
+        // ⌃⌥N nueva nota · ⌃⌥S mostrar/ocultar todas
+        HotKeys.shared.register(keyCode: 45, modifiers: HotKeys.controlOption, id: 1) { [weak self] in self?.newSticky(focus: true) }
+        HotKeys.shared.register(keyCode: 1, modifiers: HotKeys.controlOption, id: 2) { [weak self] in self?.toggleAll() }
+
+        StickyStore.shared.load()
+        for s in StickyStore.shared.stickies { open(s, focus: false) }
+        if StickyStore.shared.stickies.isEmpty && !UserDefaults.standard.bool(forKey: "launchedBefore") {
+            UserDefaults.standard.set(true, forKey: "launchedBefore")
+            newSticky(focus: true, text: "Bienvenido a ADHESIVAS\n⌃⌥N  nota nueva\n⌃⌥S  mostrar / ocultar\nPasa el ratón por arriba para cambiar color y letra.")
+        }
+
+        NotesSync.shared.onError = { [weak self] _ in self?.refreshStatusMenu() }
+        syncNow()
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.syncNow() }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controllers.values.forEach { $0.flush() }
+        StickyStore.shared.saveNow()
+    }
+
+    // MARK: Notas adhesivas
+
+    @discardableResult
+    func newSticky(focus: Bool, text: String = "", noteID: String? = nil) -> StickyController {
+        if hidden { showAll() }
+        let d = StickyStyle.defaults
+        let size = NSSize(width: 260, height: 240)
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let off = CGFloat(cascade % 8) * 28
+        cascade += 1
+        let origin = NSPoint(x: vf.maxX - size.width - 40 - off, y: vf.maxY - size.height - 30 - off)
+        let s = Sticky(id: UUID(), noteID: noteID, text: text, color: d.color, fontName: d.fontName, fontSize: d.fontSize,
+                       frame: NSRect(origin: origin, size: size), lastSynced: noteID != nil ? text : nil)
+        StickyStore.shared.upsert(s)
+        let c = open(s, focus: focus)
+        if noteID == nil && !text.isEmpty { c.scheduleSync(immediately: true) }
+        return c
+    }
+
+    @discardableResult
+    private func open(_ s: Sticky, focus: Bool) -> StickyController {
+        let c = StickyController(sticky: s)
+        controllers[s.id] = c
+        c.show(focus: focus)
+        return c
+    }
+
+    func closeSticky(_ id: UUID, deleteInNotes: Bool) {
+        guard let c = controllers[id] else { return }
+        if deleteInNotes, let nid = c.sticky.noteID { NotesSync.shared.delete(noteID: nid) }
+        c.close()
+        controllers[id] = nil
+        StickyStore.shared.remove(id)
+    }
+
+    @objc func newStickyAction() { newSticky(focus: true) }
+
+    @objc func toggleAll() { hidden ? showAll() : hideAll() }
+
+    private func hideAll() {
+        hidden = true
+        controllers.values.forEach { $0.panel.orderOut(nil) }
+        refreshStatusMenu()
+    }
+
+    private func showAll() {
+        hidden = false
+        controllers.values.forEach { $0.panel.orderFrontRegardless() }
+        refreshStatusMenu()
+    }
+
+    // MARK: Sincronización con Notas
+
+    @objc func syncNow() {
+        // Primero subimos lo que no tenga nota todavía; después leemos Notas.
+        for c in controllers.values where c.sticky.noteID == nil && !c.sticky.text.isEmpty { c.scheduleSync(immediately: true) }
+        NotesSync.shared.list { [weak self] remote in
+            guard let self, let remote else { self?.refreshStatusMenu(); return }
+            self.apply(remote: remote)
+            self.refreshStatusMenu()
+        }
+    }
+
+    private func apply(remote: [RemoteNote]) {
+        var byID: [String: RemoteNote] = [:]
+        for r in remote { byID[r.id] = r }
+        var known = Set<String>()
+
+        for c in Array(controllers.values) {
+            guard let nid = c.sticky.noteID else { continue }
+            known.insert(nid)
+            if let r = byID[nid] {
+                c.receiveRemote(r.text)
+            } else if c.sticky.lastSynced != nil && !c.syncInFlight {
+                // La nota se borró en Notas: retiramos la adhesiva (sin volver a borrar nada).
+                closeSticky(c.sticky.id, deleteInNotes: false)
+            }
+        }
+        for r in remote where !known.contains(r.id) {
+            newSticky(focus: false, text: StickyText.normalize(r.text), noteID: r.id)
+        }
+    }
+
+    // MARK: Menús
+
+    private func buildMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Salir de ADHESIVAS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edición")
+        edit.addItem(withTitle: "Deshacer", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Rehacer", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n")
+        edit.addItem(withTitle: "Cerrar nota", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        edit.addItem(withTitle: "Letra más grande", action: #selector(StickyController.biggerFont), keyEquivalent: "+")
+        edit.addItem(withTitle: "Letra más pequeña", action: #selector(StickyController.smallerFont), keyEquivalent: "-")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let b = statusItem.button {
+            b.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "ADHESIVAS")
+            b.image?.isTemplate = true
+        }
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        refreshStatusMenu()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { refreshStatusMenu() }
+
+    func refreshStatusMenu() {
+        guard let menu = statusItem?.menu else { return }
+        menu.removeAllItems()
+        let n = menu.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n")
+        n.keyEquivalentModifierMask = [.control, .option]
+        let t = menu.addItem(withTitle: hidden ? "Mostrar notas" : "Ocultar notas", action: #selector(toggleAll), keyEquivalent: "s")
+        t.keyEquivalentModifierMask = [.control, .option]
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "")
+        menu.addItem(withTitle: "Abrir Notas", action: #selector(openNotes), keyEquivalent: "")
+        let status: String
+        if let e = NotesSync.shared.lastError { status = "⚠︎ " + e }
+        else if let d = NotesSync.shared.lastSync {
+            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+            status = "Sincronizado con la carpeta «\(NotesSync.folderName)» · \(f.string(from: d))"
+        } else { status = "Carpeta de Notas: «\(NotesSync.folderName)»" }
+        let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
+        s.isEnabled = false
+        menu.addItem(.separator())
+        let login = menu.addItem(withTitle: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Salir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
+    }
+
+    @objc private func openNotes() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Notes") {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        }
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+            else { try SMAppService.mainApp.register() }
+        } catch { NSSound.beep() }
+        refreshStatusMenu()
+    }
+}

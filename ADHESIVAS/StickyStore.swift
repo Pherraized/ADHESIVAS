@@ -1,0 +1,130 @@
+import AppKit
+
+struct Sticky: Codable {
+    var id: UUID
+    var noteID: String?
+    var text: String
+    var color: String
+    var fontName: String
+    var fontSize: CGFloat
+    var frame: NSRect
+    /// Último texto que coincidía con Notas (para saber quién ha cambiado qué).
+    var lastSynced: String?
+}
+
+enum StickyText {
+    static func normalize(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{00a0}", with: " ")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+        while let last = t.last, last.isWhitespace { t.removeLast() }
+        return t
+    }
+}
+
+final class StickyStore {
+    static let shared = StickyStore()
+    private(set) var stickies: [Sticky] = []
+    private var pendingSave: DispatchWorkItem?
+
+    private var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ADHESIVAS", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("notas.json")
+    }
+
+    func load() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let list = try? JSONDecoder().decode([Sticky].self, from: data) else { return }
+        stickies = list
+    }
+
+    func upsert(_ s: Sticky) {
+        if let i = stickies.firstIndex(where: { $0.id == s.id }) { stickies[i] = s } else { stickies.append(s) }
+        save()
+    }
+
+    func remove(_ id: UUID) {
+        stickies.removeAll { $0.id == id }
+        save()
+    }
+
+    func save() {
+        pendingSave?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.saveNow() }
+        pendingSave = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+    }
+
+    func saveNow() {
+        pendingSave?.cancel()
+        guard let data = try? JSONEncoder().encode(stickies) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+// MARK: Estilos
+
+struct PaperColor {
+    let key: String
+    let name: String
+    let base: NSColor
+
+    static let all: [PaperColor] = [
+        PaperColor(key: "amarillo", name: "Amarillo clásico", base: NSColor(srgbRed: 1.00, green: 0.95, blue: 0.53, alpha: 1)),
+        PaperColor(key: "naranja", name: "Naranja", base: NSColor(srgbRed: 1.00, green: 0.80, blue: 0.52, alpha: 1)),
+        PaperColor(key: "rosa", name: "Rosa", base: NSColor(srgbRed: 1.00, green: 0.73, blue: 0.82, alpha: 1)),
+        PaperColor(key: "lila", name: "Lila", base: NSColor(srgbRed: 0.86, green: 0.78, blue: 0.98, alpha: 1)),
+        PaperColor(key: "azul", name: "Azul", base: NSColor(srgbRed: 0.67, green: 0.87, blue: 0.98, alpha: 1)),
+        PaperColor(key: "verde", name: "Verde", base: NSColor(srgbRed: 0.79, green: 0.95, blue: 0.62, alpha: 1)),
+        PaperColor(key: "crema", name: "Crema", base: NSColor(srgbRed: 0.98, green: 0.95, blue: 0.88, alpha: 1)),
+        PaperColor(key: "gris", name: "Gris oscuro", base: NSColor(srgbRed: 0.27, green: 0.28, blue: 0.30, alpha: 1)),
+    ]
+
+    static func named(_ key: String) -> PaperColor { all.first { $0.key == key } ?? all[0] }
+
+    var isDark: Bool { (base.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5 }
+    var ink: NSColor {
+        isDark ? NSColor(white: 0.95, alpha: 1)
+               : NSColor(srgbRed: 0.20, green: 0.19, blue: 0.15, alpha: 1)
+    }
+}
+
+enum StickyStyle {
+    static let fonts: [(name: String, title: String)] = [
+        ("Marker Felt", "Marker Felt (rotulador)"),
+        ("Noteworthy-Light", "Noteworthy (a mano)"),
+        ("ChalkboardSE-Regular", "Chalkboard (tiza)"),
+        ("BradleyHandITCTT-Bold", "Bradley Hand (caligrafía)"),
+        (".AppleSystemUIFont", "San Francisco (sistema)"),
+        ("NewYork-Regular", "New York (serif)"),
+        ("HelveticaNeue", "Helvetica Neue"),
+        ("Menlo-Regular", "Menlo (monoespaciada)"),
+    ]
+
+    static func font(_ name: String, _ size: CGFloat) -> NSFont {
+        if name == ".AppleSystemUIFont" { return .systemFont(ofSize: size) }
+        if name == "NewYork-Regular" {
+            if let d = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif),
+               let f = NSFont(descriptor: d, size: size) { return f }
+        }
+        return NSFont(name: name, size: size) ?? .systemFont(ofSize: size)
+    }
+
+    static var defaults: (color: String, fontName: String, fontSize: CGFloat) {
+        let u = UserDefaults.standard
+        let size = u.double(forKey: "defaultFontSize")
+        return (u.string(forKey: "defaultColor") ?? "amarillo",
+                u.string(forKey: "defaultFont") ?? "Noteworthy-Light",
+                size > 0 ? CGFloat(size) : 17)
+    }
+
+    static func setDefaults(color: String, fontName: String, fontSize: CGFloat) {
+        let u = UserDefaults.standard
+        u.set(color, forKey: "defaultColor")
+        u.set(fontName, forKey: "defaultFont")
+        u.set(Double(fontSize), forKey: "defaultFontSize")
+    }
+}
