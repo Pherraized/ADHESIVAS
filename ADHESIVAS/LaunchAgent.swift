@@ -65,15 +65,25 @@ enum Snapshot {
         StickyStore.shared.readOnly = true
         var y: CGFloat = 0
         var images: [NSBitmapImageRep] = []
-        for (color, font, text) in [("amarillo", "Courier", "COMPRA\n☑ Pan\n☐ Leche\n☐ Café\n| Día   | Rodaje |\n| Lunes | Madrid |"),
-                                    ("rosa", "Marker Felt", ""),
-                                    ("gris", ".AppleSystemUIFont", "Nota en gris")] {
-            let s = Sticky(id: UUID(), noteID: nil, text: text, color: color, fontName: font, fontSize: 17,
-                           frame: NSRect(x: 0, y: y, width: 260, height: 240), lastSynced: nil, onTop: color != "rosa")
+        let samples: [(String, String, String, String?, [StickyAttachment])] = [
+            ("amarillo", "Courier", "# COMPRA\n☑ Pan\n☐ **Leche** sin lactosa\n☐ Café *molido*\n| Día   | Rodaje |\n| Lunes | Madrid |", nil, []),
+            ("verde", "Marker Felt", "## Prototipo 🔥\nImprimir la **pieza 3**\n*revisar medidas*", "🟢 MAKERS",
+             [StickyAttachment(name: "pieza3.stl", uploaded: true, local: true), StickyAttachment(name: "foto.jpg", uploaded: false, local: true)]),
+            ("rojo", ".AppleSystemUIFont", "", "🔴 BLOQUEADO", []),
+            ("gris", ".AppleSystemUIFont", "Nota en gris", nil, []),
+        ]
+        for (color, font, text, cat, att) in samples {
+            var s = Sticky(id: UUID(), noteID: nil, text: text, color: color, fontName: font, fontSize: 17,
+                           frame: NSRect(x: 0, y: y, width: 260, height: 240), lastSynced: nil, onTop: color != "rojo")
+            s.attachments = att.isEmpty ? nil : att
             y += 250
             let c = StickyController(sticky: s)
+            if let p = c.panel.contentView as? PaperView, let cat {
+                p.setCategory(cat, ink: PaperColor.named(color).ink)
+            }
             let v = c.panel.contentView!
-            if let p = v as? PaperView { p.toolbar.alphaValue = 1 }
+            // La primera con la barra visible; las demás, como se ven sin el ratón encima (con la categoría).
+            if let p = v as? PaperView, images.isEmpty { p.toolbar.alphaValue = 1 }
             v.layoutSubtreeIfNeeded()
             v.subviews.forEach { $0.layoutSubtreeIfNeeded() }
             guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }

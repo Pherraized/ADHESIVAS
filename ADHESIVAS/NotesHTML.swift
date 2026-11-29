@@ -34,10 +34,36 @@ enum NotesHTML {
                 continue
             }
             let line = lines[i]
-            out += line.isEmpty ? "<div><br></div>" : "<div>\(escape(line))</div>"
+            if let (level, rest) = heading(line) {
+                out += "<div><h\(level)>\(inlineHTML(rest))</h\(level)></div>"
+            } else {
+                out += line.isEmpty ? "<div><br></div>" : "<div>\(inlineHTML(line))</div>"
+            }
             i += 1
         }
         return out
+    }
+
+    // MARK: Formato mínimo (como Markdown): «# Título», «## Encabezado», **negrita**, *cursiva*
+    // (Notas guarda un subtítulo igual que una negrita: por eso no hay «###».)
+
+    static let boldPattern = #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#
+    static let italicPattern = #"(?<![*\w])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![*\w])"#
+
+    /// «## Algo» → (2, «Algo»).
+    static func heading(_ line: String) -> (Int, String)? {
+        var n = 0
+        for ch in line { if ch == "#" { n += 1 } else { break } }
+        guard (1...2).contains(n), line.dropFirst(n).first == " " else { return nil }
+        let rest = String(line.dropFirst(n + 1))
+        return rest.trimmingCharacters(in: .whitespaces).isEmpty ? nil : (n, rest)
+    }
+
+    private static func inlineHTML(_ line: String) -> String {
+        var t = escape(line)
+        t = replace(t, boldPattern) { "<b>\($0[1])</b>" }
+        t = replace(t, italicPattern) { "<i>\($0[1])</i>" }
+        return t
     }
 
     static func isTableLine(_ l: String) -> Bool { l.trimmingCharacters(in: .whitespaces).hasPrefix("|") }
@@ -88,7 +114,10 @@ enum NotesHTML {
             tables.append(formatTable(rows).joined(separator: "\n"))
             return "\u{E000}\(tables.count - 1)\u{E001}"
         }
-        s = s.replacingOccurrences(of: "</object><br></div>", with: "</object></div>")
+        // Notas pone siempre un salto tras una tabla (y no guarda una línea en blanco detrás): uno solo.
+        s = s.replacingOccurrences(of: #"</object>(\s*<span[^>]*>)?\s*<br\s*/?>\s*(</span>)?\s*</div>"#, with: "</object></div>", options: .regularExpression)
+        // Cada línea de Notas (<div>): negrita, cursiva y títulos (Notas guarda los títulos como negrita grande).
+        s = replace(s, #"<div\b[^>]*>(.*?)</div>"#) { formatLine($0[1]) + "</div>" }
         s = s.replacingOccurrences(of: #"<div[^>]*>\s*<br\s*/?>\s*</div>"#, with: "\n", options: .regularExpression)
 
         // Listas de Notas → viñetas (las casillas reales de Notas no se pueden leer: llegan como lista normal).
@@ -105,6 +134,57 @@ enum NotesHTML {
         // Una línea vacía que solo venía del cierre de la lista o tabla, fuera.
         while s.contains("\n\n\n") { s = s.replacingOccurrences(of: "\n\n\n", with: "\n\n") }
         return StickyText.normalize(s)
+    }
+
+    /// Una línea de Notas → texto con marcas. Los títulos se reconocen por <h1>/<h2> o por ser toda la línea
+    /// negrita y grande (≥ 15 px título, ≥ 11 px encabezado): así es como los guarda Notas.
+    private static func formatLine(_ html: String) -> String {
+        struct Seg { var text: String; var b: Bool; var i: Bool; var size: Double }
+        var segs: [Seg] = []
+        var bold = 0, ital = 0, heading = 0
+        var sizes: [Double?] = []
+        for tok in matches(html, #"<[^>]+>|[^<]+"#).map({ $0[0] }) {
+            guard tok.hasPrefix("<") else {
+                segs.append(Seg(text: tok, b: bold > 0, i: ital > 0, size: sizes.compactMap { $0 }.last ?? 0))
+                continue
+            }
+            let lower = tok.lowercased()
+            let closing = lower.hasPrefix("</")
+            let name = String(lower.dropFirst(closing ? 2 : 1).prefix { $0.isLetter || $0.isNumber })
+            switch name {
+            case "b", "strong": bold = max(0, bold + (closing ? -1 : 1))
+            case "i", "em": ital = max(0, ital + (closing ? -1 : 1))
+            case "h1", "h2", "h3", "h4", "h5", "h6": if !closing { heading = Int(name.dropFirst()) ?? 0 }
+            case "span", "font":
+                if closing { _ = sizes.popLast() }
+                else { sizes.append(matches(lower, #"font-size:\s*([0-9.]+)px"#).first.flatMap { Double($0[1]) }) }
+            case "br": segs.append(Seg(text: "\n", b: false, i: false, size: 0))
+            default: break
+            }
+        }
+        while segs.last?.text == "\n" { segs.removeLast() }
+        let blank: (Seg) -> Bool = { decodeEntities($0.text).trimmingCharacters(in: .whitespaces).isEmpty }
+        let visible = segs.filter { $0.text != "\n" && !blank($0) }
+        let plain = segs.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+        if heading == 0, !visible.isEmpty, visible.allSatisfy(\.b), !segs.contains(where: { $0.text == "\n" }) {
+            let big = visible.map(\.size).max() ?? 0
+            if big >= 15 { heading = 1 } else if big >= 11 { heading = 2 }
+        }
+        if heading == 1 || heading == 2 { return String(repeating: "#", count: heading) + " " + plain }
+        if heading >= 3 { return "**" + plain + "**" }          // subtítulo de Notas = negrita
+        // Tramos seguidos con el mismo estilo se juntan («**PRUEBA 🟢**», no «**PRUEBA** **🟢**»).
+        var merged: [Seg] = []
+        for g in segs {
+            if let l = merged.last, l.text != "\n", g.text != "\n", (l.b == g.b && l.i == g.i) || blank(g) {
+                merged[merged.count - 1].text += g.text
+            } else { merged.append(g) }
+        }
+        return merged.map { g in
+            let mark = (g.b ? "**" : "") + (g.i ? "*" : "")
+            guard !mark.isEmpty, !blank(g) else { return g.text }
+            let lead = String(g.text.prefix { $0 == " " }), trail = String(g.text.reversed().prefix { $0 == " " })
+            return lead + mark + g.text.trimmingCharacters(in: .whitespaces) + String(mark.reversed()) + trail
+        }.joined()
     }
 
     private static func inline(_ html: String) -> String {
@@ -153,7 +233,7 @@ enum NotesHTML {
         }
     }
 
-    private static func replace(_ s: String, _ pattern: String, _ f: ([String]) -> String) -> String {
+    static func replace(_ s: String, _ pattern: String, _ f: ([String]) -> String) -> String {
         guard let re = regex(pattern) else { return s }
         let ns = s as NSString
         var out = ""

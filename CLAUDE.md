@@ -57,10 +57,11 @@ git tag -f v1.6 && git push origin main && git push -f origin v1.6
 | Archivo | Qué hace |
 |---|---|
 | `ADHESIVASApp.swift` | `main` (modos `--snapshot` y una sola copia), `AppDelegate`: abrir y crear notas, atajos, menús (app, Dock, barra de menús), sincronización periódica (20 s) y aplicar cambios de Notas. |
-| `StickyWindow.swift` | `StickyPanel` (NSPanel sin bordes y no activante), `StickyController` (una nota: estilo, delante o detrás, casillas, tablas, carpeta y sincronización), `PaperView` (dibujo del papel), `StickyToolbar` y `RoundToolButton` (barra de 8 botones), `ResizeGrip`, `PlaceholderTextView` (clic en ☐/☑) y `FolderMenu` (árbol de carpetas). |
+| `StickyWindow.swift` | `StickyPanel` (NSPanel sin bordes y no activante), `StickyController` (una nota: estilo, delante o detrás, casillas, tablas, carpeta y sincronización), `PaperView` (dibujo del papel), `StickyToolbar` y `RoundToolButton` (barra de 9 botones), `ResizeGrip`, `PlaceholderTextView` (clic en ☐/☑) y `FolderMenu` (árbol de carpetas). |
 | `StickyStore.swift` | Modelo `Sticky` y persistencia en `~/Library/Application Support/ADHESIVAS/notas.json`. `PaperColor` y `StickyStyle` (fuentes y valores por defecto en UserDefaults). |
 | `NotesSync.swift` | JavaScript for Automation (`osascript -l JavaScript`) en una cola en serie: listar, crear, actualizar, mover, borrar, mostrar y árbol de carpetas. |
 | `NotesHTML.swift` | Conversión entre texto y HTML de Notas: casillas ☐/☑ como texto y tablas `| a | b |` ↔ `<table>`. |
+| `StickyExtras.swift` | Emojis rápidos (`Emojis`, `EmojiGrid`), categorías (`StickyCategory` en StickyStore, `CategoryUI` para crear/editar/elegir), `AttachmentBar` (etiquetas 📎) y `ClosureMenuItem`. |
 | `HotKeys.swift` | Atajos globales con Carbon: ⌃⌥N (nota nueva), ⌃⌥S (mostrar/ocultar). |
 | `LaunchAgent.swift` | Agente de inicio, `Instance` (la copia de launchd tiene prioridad) y `Snapshot` (render a PNG). |
 
@@ -74,10 +75,13 @@ git tag -f v1.6 && git push origin main && git push -f origin v1.6
 6. Al sincronizar se lee `body` (HTML), no `plaintext`. Notas junta los espacios dobles.
 7. `acc.folders()` devuelve todas las carpetas, también las subcarpetas; el padre se saca con `container().id()`.
 8. `device_commit_files` / ediciones en remoto pueden tardar en verse: comprueba con `md5` antes de compilar.
+9. Notas guarda los títulos como negrita grande (≥ 15 px título, ≥ 11 px encabezado) y el subtítulo igual que una negrita: `NotesHTML.formatLine` los deduce así.
+10. Cambiar `body` por script **borra los adjuntos** de la nota: `setBody` en NotesSync los guarda en /private/tmp, cambia el texto y los vuelve a poner. `attachments()` repite cada adjunto: deduplicar por `contentIdentifier`.
+11. Formato en el texto como Markdown (`# `, `## `, `**`, `*`), con las marcas ocultas al dibujar.
 
 ## Pruebas
 
 - Compila sin errores ni avisos.
 - `--snapshot` para revisar el diseño.
 - Sincronización: crear una nota «PRUEBA …» en la carpeta ADHESIVAS de Notas, esperar unos 25 s, mirar `notas.json` y borrarla al terminar.
-- Atajos: con `CGEvent` solo si Pablo no está usando el Mac.
+- Atajos: con `CGEvent` solo si Pablo no está usando el Mac (desde el terminal no hay permiso: macOS descarta las teclas en silencio). Mirar el registro: `log show --last 5m --predicate 'subsystem == "com.pabloherraiz.adhesivas"' --info` → «Atajo recibido».

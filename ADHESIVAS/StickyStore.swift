@@ -15,6 +15,63 @@ struct Sticky: Codable {
     /// Carpeta de Notas donde se guarda (nil = carpeta por defecto).
     var folderID: String?
     var folderName: String?
+    /// Categoría (etiqueta con nombre, emoji y color) para ver de un vistazo de qué va la nota.
+    var categoryID: String?
+    /// Archivos adjuntos. Los que añades aquí se copian en Application Support/ADHESIVAS/Adjuntos/<id de la nota>.
+    var attachments: [StickyAttachment]?
+    /// Adjuntos que has quitado y aún hay que quitar en Notas.
+    var removedAttachments: [String]?
+}
+
+struct StickyAttachment: Codable, Equatable {
+    var name: String
+    /// Ya está en Notas.
+    var uploaded: Bool
+    /// Hay copia en este Mac (false = solo está en Notas, p. ej. una foto añadida en el iPhone).
+    var local: Bool
+}
+
+enum Attachments {
+    static let root: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ADHESIVAS/Adjuntos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+    static func folder(_ sticky: UUID) -> URL { root.appendingPathComponent(sticky.uuidString, isDirectory: true) }
+    static func url(_ sticky: UUID, _ name: String) -> URL { folder(sticky).appendingPathComponent(name) }
+
+    /// Copia el archivo junto a la nota; si ya hay uno con ese nombre, le añade « 2», « 3»…
+    static func importFile(_ src: URL, into sticky: UUID) -> String? {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: folder(sticky), withIntermediateDirectories: true)
+        let base = src.deletingPathExtension().lastPathComponent, ext = src.pathExtension
+        var name = src.lastPathComponent, n = 2
+        while fm.fileExists(atPath: url(sticky, name).path) {
+            name = "\(base) \(n)" + (ext.isEmpty ? "" : ".\(ext)"); n += 1
+        }
+        do { try fm.copyItem(at: src, to: url(sticky, name)); return name } catch { return nil }
+    }
+}
+
+/// Categoría: «🟢 MAKERS» en verde. Se guarda en este Mac (UserDefaults).
+struct StickyCategory: Codable, Equatable {
+    var id: String
+    var name: String
+    var emoji: String
+    var color: String          // clave de PaperColor o «#RRGGBB»
+
+    var title: String { emoji.isEmpty ? name : "\(emoji) \(name)" }
+
+    static var all: [StickyCategory] {
+        get {
+            guard let d = UserDefaults.standard.data(forKey: "categories"),
+                  let c = try? JSONDecoder().decode([StickyCategory].self, from: d) else { return [] }
+            return c
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "categories") }
+    }
+    static func find(_ id: String?) -> StickyCategory? { id.flatMap { i in all.first { $0.id == i } } }
 }
 
 enum StickyText {
@@ -94,6 +151,7 @@ struct PaperColor {
 
     static let all: [PaperColor] = [
         PaperColor(key: "amarillo", name: "Amarillo clásico", base: NSColor(srgbRed: 1.00, green: 0.95, blue: 0.53, alpha: 1)),
+        PaperColor(key: "rojo", name: "Rojo", base: NSColor(srgbRed: 1.00, green: 0.60, blue: 0.56, alpha: 1)),
         PaperColor(key: "naranja", name: "Naranja", base: NSColor(srgbRed: 1.00, green: 0.80, blue: 0.52, alpha: 1)),
         PaperColor(key: "rosa", name: "Rosa", base: NSColor(srgbRed: 1.00, green: 0.73, blue: 0.82, alpha: 1)),
         PaperColor(key: "lila", name: "Lila", base: NSColor(srgbRed: 0.86, green: 0.78, blue: 0.98, alpha: 1)),
@@ -103,7 +161,21 @@ struct PaperColor {
         PaperColor(key: "gris", name: "Gris oscuro", base: NSColor(srgbRed: 0.27, green: 0.28, blue: 0.30, alpha: 1)),
     ]
 
-    static func named(_ key: String) -> PaperColor { all.first { $0.key == key } ?? all[0] }
+    /// Clave de la lista o color libre «#RRGGBB» (elegido con «Otro color…»).
+    static func named(_ key: String) -> PaperColor {
+        if let c = all.first(where: { $0.key == key }) { return c }
+        if key.hasPrefix("#"), key.count == 7, let v = UInt32(key.dropFirst(), radix: 16) {
+            let c = NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
+                            blue: CGFloat(v & 0xff) / 255, alpha: 1)
+            return PaperColor(key: key, name: key, base: c)
+        }
+        return all[0]
+    }
+
+    static func hex(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? c
+        return String(format: "#%02X%02X%02X", Int(round(s.redComponent * 255)), Int(round(s.greenComponent * 255)), Int(round(s.blueComponent * 255)))
+    }
 
     var isDark: Bool { (base.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5 }
     var ink: NSColor {

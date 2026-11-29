@@ -12,9 +12,11 @@ Notas adhesivas rápidas en el Mac, con aspecto de post-it real y siempre a mano
 - Courier por defecto.
 - Casillas ☐/☑ como texto sincronizado (Notas no permite casillas reales por script); tablas reales.
 - Elegir la carpeta o subcarpeta de Notas de cada nota y la carpeta de las nuevas.
+- 1.7: categorías con emoji, nombre y color (solo en este Mac), formato mínimo (título, encabezado, negrita, cursiva), emojis rápidos y adjuntos sincronizados con Notas.
 
 ## Pendientes / ideas
-- 1.6 instalada desde la rama `claude/project-thread-lex0ta` (29/11/2026): falta que Pablo pruebe ⌃⌥N con el teclado real antes de pasarla a `main`.
+- ⌃⌥N: Pablo dice que no funciona (29/11/2026). Cambiado en 1.7 el destino de Carbon a GetEventDispatcherTarget y añadido registro «Atajo recibido». Desde el terminal no se pueden enviar teclas (sin permiso): lo tiene que probar Pablo.
+- Categorías solo en este Mac: ¿sincronizarlas con Notas (por ejemplo como carpeta o etiqueta #)?
 - Que Pablo pruebe el clic en ☐/☑ (reescrito en 1.6, no verificado con ratón real).
 - Regla 3: en conflicto se guarda «COPIA DE NOTAS (conflicto …)»; regla 2 se queda como está (decisión de Pablo, 29/11/2026).
 - Sincronizar el estilo (color, letra y posición) entre Macs: ahora solo es local.

@@ -15,6 +15,8 @@ struct RemoteNote {
     let folder: String
     /// Fecha de modificación en Notas (milisegundos), para no volver a descargar lo que no ha cambiado.
     let modified: Double
+    /// Nombres de los adjuntos en Notas (solo si se ha descargado la nota).
+    let attachments: [String]?
 }
 
 /// Sincroniza con una carpeta de la app Notas mediante JavaScript for Automation (osascript).
@@ -93,6 +95,37 @@ final class NotesSync {
     var onError: ((String) -> Void)?
 
     private static let helpers = """
+    function attNames(n) {
+      try {
+        const names = n.attachments.name(), cids = n.attachments.contentIdentifier();
+        const seen = {}, out = [];
+        for (let i = 0; i < names.length; i++) { const k = cids[i] || names[i] + i; if (seen[k]) continue; seen[k] = 1; out.push(names[i]); }
+        return out;
+      } catch (e) { return []; }
+    }
+    // Cambiar el texto de una nota por script borra sus adjuntos en Notas: se guardan antes en una carpeta
+    // temporal y se vuelven a poner después (también las fotos que añadiste en el iPhone).
+    function setBody(N, n, html, tmp, removed) {
+      ObjC.import('Foundation');
+      const fm = $.NSFileManager.defaultManager;
+      const atts = n.attachments();
+      const saved = [], seen = {};
+      for (let i = 0; i < atts.length; i++) {
+        const a = atts[i];
+        let cid = ''; try { cid = a.contentIdentifier(); } catch (e) {}
+        const name = a.name();
+        const k = cid || name + i;
+        if (seen[k]) continue; seen[k] = 1;
+        if (removed.indexOf(name) >= 0) continue;
+        const dir = tmp + '/' + saved.length;
+        fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), $());
+        N.save(a, {in: Path(dir + '/' + name)});
+        saved.push(dir + '/' + name);
+      }
+      n.body = html;
+      for (const p of saved) N.make({new: 'attachment', at: n, withData: Path(p)});
+      fm.removeItemAtPathError(tmp, $());
+    }
     function folder(N, name) {
       const acc = N.defaultAccount();
       const f = acc.folders.whose({name: name});
@@ -138,6 +171,7 @@ final class NotesSync {
               }
             }
             if (!done) for (const id of changed) { try { res[id].html = f.notes.byId(id).body() || ''; } catch (e) { delete res[id]; } }
+            for (const id of changed) if (res[id]) res[id].att = attNames(f.notes.byId(id));
           }
           for (const id of tracked) {
             if (res[id]) continue;
@@ -148,7 +182,7 @@ final class NotesSync {
               if (cname === 'Recently Deleted') continue;
               const m = ms(n.modificationDate());
               const r = {id: id, folderID: c.id(), folder: cname, modified: m};
-              if (known[id] !== m) r.html = n.body() || '';
+              if (known[id] !== m) { r.html = n.body() || ''; r.att = attNames(n); }
               res[id] = r;
             } catch (e) {}
           }
@@ -158,14 +192,14 @@ final class NotesSync {
         let enc = JSONEncoder()
         let trackedJSON = (try? enc.encode(tracked)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let knownJSON = (try? enc.encode(known)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        struct Raw: Decodable { let id: String; let html: String?; let folderID: String; let folder: String; let modified: Double }
+        struct Raw: Decodable { let id: String; let html: String?; let folderID: String; let folder: String; let modified: Double; let att: [String]? }
         struct Payload: Decodable { let account: String; let notes: [Raw] }
         // El HTML se analiza en la cola, no en el hilo principal (que es el que dibuja y recibe el teclado).
         run(js, [Self.folderName, trackedJSON, knownJSON], parse: { out -> (String, [RemoteNote])? in
             guard let out, let data = out.data(using: .utf8),
                   let p = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
             let notes = p.notes.map { RemoteNote(id: $0.id, text: $0.html.map(NotesHTML.toText), folderID: $0.folderID,
-                                                 folder: $0.folder, modified: $0.modified) }
+                                                 folder: $0.folder, modified: $0.modified, attachments: $0.att) }
             return (p.account, notes)
         }) { [weak self] result in
             guard let result else { done(nil); return }
@@ -174,7 +208,8 @@ final class NotesSync {
         }
     }
 
-    func create(text: String, folderID: String?, _ done: @escaping (String?) -> Void) {
+    /// `attach`: rutas de archivos para adjuntar a la nota nueva.
+    func create(text: String, folderID: String?, attach: [String] = [], _ done: @escaping (String?) -> Void) {
         let js = Self.helpers + """
         function run(argv) {
           const N = Application('Notes');
@@ -182,21 +217,31 @@ final class NotesSync {
           if (argv[2]) { try { f = N.defaultAccount().folders.byId(argv[2]); f.name(); } catch (e) { f = null; } }
           if (!f) f = folder(N, argv[0]);
           const n = N.make({new: 'note', at: f, withProperties: {body: argv[1]}});
+          for (const p of JSON.parse(argv[3])) N.make({new: 'attachment', at: n, withData: Path(p)});
           return n.id();
         }
         """
-        run(js, [Self.folderName, NotesHTML.fromText(text), folderID ?? ""]) { done($0?.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        run(js, [Self.folderName, NotesHTML.fromText(text), folderID ?? "", Self.json(attach)]) { done($0?.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    func update(noteID: String, text: String, _ done: @escaping (Bool) -> Void) {
-        let js = """
+    /// Cambia el texto conservando los adjuntos que ya tiene en Notas, quita los de `removed` y añade los de `attach`.
+    func update(noteID: String, text: String, attach: [String] = [], removed: [String] = [], _ done: @escaping (Bool) -> Void) {
+        let js = Self.helpers + """
         function run(argv) {
           const N = Application('Notes');
-          N.notes.byId(argv[0]).body = argv[1];
+          const n = N.notes.byId(argv[0]);
+          setBody(N, n, argv[1], argv[2], JSON.parse(argv[4]));
+          for (const p of JSON.parse(argv[3])) N.make({new: 'attachment', at: n, withData: Path(p)});
           return 'ok';
         }
         """
-        run(js, [noteID, NotesHTML.fromText(text)]) { done($0 != nil) }
+        // En /private/tmp: Notas (con sandbox) puede escribir ahí; en la carpeta temporal de la app, no.
+        let tmp = "/private/tmp/adhesivas-" + UUID().uuidString
+        run(js, [noteID, NotesHTML.fromText(text), tmp, Self.json(attach), Self.json(removed)]) { done($0 != nil) }
+    }
+
+    private static func json(_ a: [String]) -> String {
+        (try? JSONEncoder().encode(a)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
     /// Abre la nota en la app Notas.

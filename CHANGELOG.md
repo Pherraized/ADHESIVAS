@@ -1,5 +1,16 @@
 # ADHESIVAS · historial de versiones
 
+## 1.7 · 29/11/2026 — Categorías, formato, emojis y adjuntos
+- **Categorías:** cada nota puede tener una categoría con emoji, nombre y color (por ejemplo «🟢 MAKERS» en verde o «🔴 BLOQUEADO» en rojo). Se ve arriba en la nota cuando no tienes el ratón encima (probado con captura). Se crean y editan en 🎨 › Categoría, o en el menú ADHESIVAS › Categorías. Al cambiar el color de una categoría cambian todas sus notas.
+- «Nota nueva en ›» (una categoría) y «Ver solo ›» (solo las notas de una categoría, con cuántas hay) en el menú de la app, en el de la barra de menús y en el del Dock. Si estás viendo una categoría, ⌃⌥N crea la nota en esa categoría.
+- **Colores:** nuevo rojo y «Otro color…» para elegir cualquiera (probado con captura).
+- **Formato mínimo:** botón Aa › Título (⌥⌘1), Encabezado (⌥⌘2), Texto normal (⌥⌘0), Negrita (⌘B) y Cursiva (⌘I). Las marcas no se ven en la nota (probado con captura). En Notas salen como título, negrita y cursiva de verdad, y lo que pongas en negrita o cursiva en Notas llega a la adhesiva (probado en los dos sentidos con Notas). No hay «Subtítulo»: Notas lo guarda igual que una negrita y se convertiría en negrita.
+- **Emojis:** botón 😀 con 32 emojis a un clic y «Más emojis y símbolos…» (⌃⌘Espacio). Los nombres de categoría también llevan emoji.
+- **Adjuntos:** botón 📎 (⇧⌘A), o arrastra o pega archivos en la nota. Salen abajo como etiquetas: clic para abrir, clic derecho para mostrar en el Finder o quitar. Se guardan también en Notas como adjuntos reales (probado con Notas). Los que añadas en Notas o en el iPhone aparecen en la adhesiva (probado); al pulsarlos se abre la nota en Notas.
+- **Arreglado un fallo grave que ya existía:** al escribir en una adhesiva, Notas borraba los adjuntos de esa nota (por ejemplo una foto añadida en el iPhone). Ahora se apartan antes de cambiar el texto y se vuelven a poner (probado con Notas).
+- Atajos ⌃⌥N y ⌃⌥S registrados de otra forma más fiable, y cada pulsación queda anotada en el registro (Consola) para poder ver si llega.
+- La barra de la nota ahora es: ✕ 📌 | 🎨 Aa ☑ 📎 😀 | ☁︎ ＋. La tabla está en Aa (o ⌥⌘T). Las notas tienen un ancho mínimo de 250.
+
 ## 1.6 · 29/11/2026 — Más rápida y más sólida
 Compilada e instalada en el Mac sin errores ni avisos (probado). Sincronización probada con una nota «PRUEBA»: llega con casilla y tabla, un cambio hecho en Notas llega a la adhesiva y, al borrarla en Notas, la adhesiva se cierra (probado). ⌃⌥N y ⌃⌥S quedan registrados sin conflicto con otras apps (probado); falta que Pablo pulse ⌃⌥N con el teclado real.
 

@@ -22,6 +22,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private let paper: PaperView
     private let textView: PlaceholderTextView
     private let scroll: NSScrollView
+    private let attachBar = AttachmentBar()
 
     enum SyncState { case local, syncing, synced, error }
     private(set) var syncState: SyncState = .local { didSet { paper.toolbar.refresh() } }
@@ -46,8 +47,8 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var needsPush: Bool {
         guard !syncInFlight, pendingSync == nil else { return false }
         let t = StickyText.normalize(sticky.text)
-        if sticky.noteID == nil { return !t.isEmpty }
-        return t != StickyText.normalize(sticky.lastSynced ?? "")
+        if sticky.noteID == nil { return !t.isEmpty || !pendingUploads.isEmpty }
+        return t != StickyText.normalize(sticky.lastSynced ?? "") || !pendingUploads.isEmpty || !(sticky.removedAttachments ?? []).isEmpty
     }
 
     init(sticky: Sticky) {
@@ -67,7 +68,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 236, height: 150)
+        panel.minSize = NSSize(width: 250, height: 150)
         panel.delegate = self
         panel.contentView = paper
         panel.setFrame(Self.onScreen(sticky.frame), display: false)
@@ -99,6 +100,12 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         textView.string = sticky.text
         scroll.documentView = textView
         paper.addSubview(scroll, positioned: .below, relativeTo: nil)
+        paper.addSubview(attachBar)
+        attachBar.onOpen = { [weak self] in self?.openAttachment($0) }
+        attachBar.onReveal = { [weak self] in self?.revealAttachment($0) }
+        attachBar.onRemove = { [weak self] in self?.removeAttachment($0) }
+        textView.onDropFiles = { [weak self] in self?.addFiles($0) }
+        attachBar.set(sticky.attachments ?? [])
         layoutText()
         applyStyle()
         applyLayer()
@@ -226,10 +233,16 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     func layoutText() {
         let b = paper.bounds
+        let hasAtt = !(sticky.attachments ?? []).isEmpty
+        let barH: CGFloat = hasAtt ? 24 : 0
+        let w = b.width - PaperInset.left - PaperInset.right - 24
+        attachBar.isHidden = !hasAtt
+        // Fila de adjuntos abajo, dejando sitio a la esquina doblada.
+        attachBar.frame = NSRect(x: PaperInset.left + 12, y: PaperInset.bottom + 10, width: w - 26, height: 18)
         scroll.frame = NSRect(x: PaperInset.left + 12,
-                              y: PaperInset.bottom + 14,
-                              width: b.width - PaperInset.left - PaperInset.right - 24,
-                              height: b.height - PaperInset.top - PaperInset.bar - PaperInset.bottom - 14)
+                              y: PaperInset.bottom + 14 + barH,
+                              width: w,
+                              height: b.height - PaperInset.top - PaperInset.bar - PaperInset.bottom - 14 - barH)
     }
 
     func show(focus: Bool) {
@@ -281,6 +294,8 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         decorate()
         paper.needsDisplay = true
         paper.toolbar.tint(color.ink)
+        attachBar.tint = color.ink
+        paper.setCategory(StickyCategory.find(sticky.categoryID)?.title, ink: color.ink)
     }
 
     /// Casillas marcadas tachadas y tablas en letra de ancho fijo con las «|» suaves.
@@ -309,17 +324,243 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                                            .foregroundColor: ink.withAlphaComponent(0.45)],
                                           range: NSRange(location: lr.location + 2, length: lr.length - 2))
                 }
+                formatInline(storage, ns, lr, base, ink)
             } else if NotesHTML.isTableLine(line) {
                 storage.addAttribute(.font, value: mono, range: lr)
                 for i in 0..<lr.length where ns.character(at: lr.location + i) == 124 { // «|»
                     storage.addAttribute(.foregroundColor, value: ink.withAlphaComponent(0.3), range: NSRange(location: lr.location + i, length: 1))
                 }
+            } else if let (level, _) = NotesHTML.heading(line.trimmingCharacters(in: .newlines)) {
+                let size = sticky.fontSize * [1.5, 1.25][level - 1]
+                let f = NSFontManager.shared.convert(StickyStyle.font(sticky.fontName, size), toHaveTrait: .boldFontMask)
+                storage.addAttribute(.font, value: f, range: lr)
+                formatInline(storage, ns, lr, base, ink)
+                storage.addAttributes(Self.hiddenMark, range: NSRange(location: lr.location, length: level + 1))
+            } else {
+                formatInline(storage, ns, lr, base, ink)
             }
             loc = NSMaxRange(lr)
         }
         storage.endEditing()
         textView.typingAttributes = base
     }
+
+    /// Las marcas de formato («**», «*», «# ») no se ven: ocupan casi nada y son transparentes.
+    private static let hiddenMark: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 0.5), .foregroundColor: NSColor.clear]
+
+    private static let boldRE = try! NSRegularExpression(pattern: NotesHTML.boldPattern)
+    private static let italicRE = try! NSRegularExpression(pattern: NotesHTML.italicPattern)
+
+    /// **negrita** y *cursiva* dentro de una línea: el texto con su estilo y las marcas en tono suave.
+    private func formatInline(_ storage: NSTextStorage, _ ns: NSString, _ lr: NSRange, _ base: [NSAttributedString.Key: Any], _ ink: NSColor) {
+        let line = ns.substring(with: lr)
+        guard line.contains("*") else { return }
+        let fm = NSFontManager.shared
+        for (re, mark, trait) in [(Self.boldRE, 2, NSFontTraitMask.boldFontMask), (Self.italicRE, 1, .italicFontMask)] {
+            for m in re.matches(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
+                let r = NSRange(location: lr.location + m.range.location, length: m.range.length)
+                storage.enumerateAttribute(.font, in: r) { v, sub, _ in
+                    guard let f = v as? NSFont else { return }
+                    let nf = fm.convert(f, toHaveTrait: trait)
+                    storage.addAttribute(.font, value: nf, range: sub)
+                    // Letras sin cursiva (Marker Felt, Chalkboard…): se inclinan a mano.
+                    if trait == .italicFontMask && !fm.traits(of: nf).contains(.italicFontMask) {
+                        storage.addAttribute(.obliqueness, value: 0.18, range: sub)
+                    }
+                }
+                storage.addAttributes(Self.hiddenMark, range: NSRange(location: r.location, length: mark))
+                storage.addAttributes(Self.hiddenMark, range: NSRange(location: NSMaxRange(r) - mark, length: mark))
+            }
+        }
+    }
+
+    // MARK: Formato (negrita, cursiva, títulos)
+
+    @objc func toggleBold() { toggleWrap("**") }
+    @objc func toggleItalic() { toggleWrap("*") }
+
+    private func toggleWrap(_ mark: String) {
+        let ns = textView.string as NSString
+        let sel = textView.selectedRange()
+        let ml = (mark as NSString).length
+        panel.makeFirstResponder(textView)
+        if sel.length == 0 {
+            replace(sel, with: mark + mark, caret: sel.location + ml)
+            return
+        }
+        // Ya tiene las marcas alrededor: se quitan.
+        if sel.location >= ml, NSMaxRange(sel) + ml <= ns.length,
+           ns.substring(with: NSRange(location: sel.location - ml, length: ml)) == mark,
+           ns.substring(with: NSRange(location: NSMaxRange(sel), length: ml)) == mark {
+            let inner = ns.substring(with: sel)
+            replace(NSRange(location: sel.location - ml, length: sel.length + 2 * ml), with: inner)
+            textView.setSelectedRange(NSRange(location: sel.location - ml, length: sel.length))
+            return
+        }
+        let inner = ns.substring(with: sel)
+        let core = inner.trimmingCharacters(in: .whitespaces)
+        guard !core.isEmpty else { return }
+        let lead = String(inner.prefix { $0 == " " }), trail = String(inner.reversed().prefix { $0 == " " })
+        replace(sel, with: lead + mark + core + mark + trail)
+        textView.setSelectedRange(NSRange(location: sel.location + (lead as NSString).length + ml, length: (core as NSString).length))
+    }
+
+    /// 1 = Título, 2 = Encabezado, 0 = texto normal. Repetir el mismo lo quita.
+    @objc func setHeading(_ sender: Any?) {
+        let level = (sender as? NSMenuItem)?.tag ?? 0
+        let (lr, line) = lineInfo()
+        var rest = line, current = 0
+        if let (lv, r) = NotesHTML.heading(line) { current = lv; rest = r }
+        let newLevel = (level == current) ? 0 : level
+        let new = (newLevel > 0 ? String(repeating: "#", count: newLevel) + " " : "") + rest
+        replace(lr, with: new, caret: lr.location + (new as NSString).length)
+        panel.makeFirstResponder(textView)
+    }
+
+    func insertText(_ t: String) {
+        panel.makeFirstResponder(textView)
+        replace(textView.selectedRange(), with: t, caret: textView.selectedRange().location + (t as NSString).length)
+    }
+
+    @objc func showEmojiPalette() {
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(textView)
+        NSApp.orderFrontCharacterPalette(nil)
+    }
+
+    func emojiMenu() -> NSMenu { Emojis.menu { [weak self] in self?.insertText($0) } }
+
+    func formatMenu() -> NSMenu {
+        let m = NSMenu()
+        func add(_ t: String, _ a: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.keyEquivalentModifierMask = mods
+            i.target = self
+            i.tag = tag
+            m.addItem(i)
+        }
+        add("Título", #selector(setHeading(_:)), "1", [.command, .option], tag: 1)
+        add("Encabezado", #selector(setHeading(_:)), "2", [.command, .option], tag: 2)
+        add("Texto normal", #selector(setHeading(_:)), "0", [.command, .option], tag: 0)
+        m.addItem(.separator())
+        add("Negrita", #selector(toggleBold), "b")
+        add("Cursiva", #selector(toggleItalic), "i")
+        m.addItem(.separator())
+        add("Lista con casillas", #selector(toggleChecklist), "l", [.command, .shift])
+        add("Insertar tabla", #selector(insertTable), "t", [.command, .option])
+        m.addItem(.separator())
+        let fonts = NSMenuItem(title: "Tipo de letra", action: nil, keyEquivalent: "")
+        fonts.submenu = fontMenu()
+        m.addItem(fonts)
+        return m
+    }
+
+    // MARK: Adjuntos
+
+    /// Adjuntos copiados en este Mac que aún no están en Notas.
+    private var pendingUploads: [StickyAttachment] {
+        (sticky.attachments ?? []).filter { !$0.uploaded && $0.local }
+    }
+
+    @objc func attachFile() {
+        NSApp.activate()
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = false
+        p.message = "Elige los archivos para adjuntar a la nota (se guardan también en Notas)"
+        p.prompt = "Adjuntar"
+        guard p.runModal() == .OK else { return }
+        addFiles(p.urls)
+    }
+
+    func addFiles(_ urls: [URL]) {
+        var list = sticky.attachments ?? []
+        for u in urls where !u.hasDirectoryPath {
+            guard let name = Attachments.importFile(u, into: sticky.id) else { NSSound.beep(); continue }
+            list.append(StickyAttachment(name: name, uploaded: false, local: true))
+            sticky.removedAttachments?.removeAll { $0 == name }
+        }
+        sticky.attachments = list
+        attachmentsChanged()
+        scheduleSync(immediately: true)
+    }
+
+    private func attachmentsChanged() {
+        attachBar.set(sticky.attachments ?? [])
+        layoutText()
+        persist()
+    }
+
+    private func openAttachment(_ name: String) {
+        let url = Attachments.url(sticky.id, name)
+        if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
+        else { openInNotes() }
+    }
+
+    private func revealAttachment(_ name: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([Attachments.url(sticky.id, name)])
+    }
+
+    private func removeAttachment(_ name: String) {
+        guard let a = sticky.attachments?.first(where: { $0.name == name }) else { return }
+        sticky.attachments?.removeAll { $0.name == name }
+        if a.uploaded { sticky.removedAttachments = (sticky.removedAttachments ?? []) + [name] }
+        // La copia local va a la papelera (se puede recuperar).
+        let url = Attachments.url(sticky.id, name)
+        if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+        attachmentsChanged()
+        scheduleSync(immediately: true)
+    }
+
+    /// Lo que dice Notas sobre los adjuntos (p. ej. una foto añadida en el iPhone, o uno quitado allí).
+    func mergeRemoteAttachments(_ names: [String]) {
+        var list = sticky.attachments ?? []
+        let removed = Set(sticky.removedAttachments ?? [])
+        let remote = Set(names)
+        // Quitados en Notas (solo los que ya habían llegado allí).
+        list.removeAll { $0.uploaded && !remote.contains($0.name) }
+        for n in names where !list.contains(where: { $0.name == n }) && !removed.contains(n) {
+            list.append(StickyAttachment(name: n, uploaded: true,
+                                         local: FileManager.default.fileExists(atPath: Attachments.url(sticky.id, n).path)))
+        }
+        guard list != (sticky.attachments ?? []) else { return }
+        sticky.attachments = list
+        attachmentsChanged()
+    }
+
+    // MARK: Categoría y color libre
+
+    func categoryMenu() -> NSMenu {
+        CategoryUI.menu(selected: sticky.categoryID) { [weak self] c in self?.setCategory(c) }
+    }
+
+    func setCategory(_ c: StickyCategory?) {
+        sticky.categoryID = c?.id
+        if let c { sticky.color = c.color }
+        applyStyle()
+        persist()
+    }
+
+    /// La categoría ha cambiado (nombre, emoji o color) o se ha borrado.
+    func categoryUpdated(_ c: StickyCategory?) {
+        if sticky.categoryID != nil && StickyCategory.find(sticky.categoryID) == nil { sticky.categoryID = nil }
+        if let c, c.id == sticky.categoryID { sticky.color = c.color }
+        applyStyle()
+        persist()
+    }
+
+    @objc func customColor() {
+        NSApp.activate()
+        let cp = NSColorPanel.shared
+        cp.showsAlpha = false
+        cp.color = PaperColor.named(sticky.color).base
+        cp.setTarget(self)
+        cp.setAction(#selector(colorPanelChanged(_:)))
+        cp.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func colorPanelChanged(_ sender: NSColorPanel) { setColor(PaperColor.hex(sender.color)) }
 
     // MARK: Casillas y tablas
 
@@ -513,24 +754,32 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private func performSync() {
         let text = StickyText.normalize(sticky.text)
         if syncInFlight { dirtyWhileInFlight = true; return }
+        let uploads = pendingUploads.map(\.name)
+        let paths = uploads.map { Attachments.url(sticky.id, $0).path }
         if let nid = sticky.noteID {
-            if text == StickyText.normalize(sticky.lastSynced ?? "") { return }
+            let removed = sticky.removedAttachments ?? []
+            if text == StickyText.normalize(sticky.lastSynced ?? "") && uploads.isEmpty && removed.isEmpty { return }
             syncInFlight = true
             syncState = .syncing
-            NotesSync.shared.update(noteID: nid, text: text) { [weak self] ok in
+            NotesSync.shared.update(noteID: nid, text: text, attach: paths, removed: removed) { [weak self] ok in
                 guard let self else { return }
                 self.syncInFlight = false
-                if ok { self.sticky.lastSynced = text; self.persist(); self.lastSyncDate = Date(); self.syncState = .synced }
+                if ok {
+                    self.sticky.lastSynced = text
+                    self.markUploaded(uploads)
+                    self.sticky.removedAttachments?.removeAll { removed.contains($0) }
+                    self.persist(); self.lastSyncDate = Date(); self.syncState = .synced
+                }
                 else { self.syncState = .error }
                 self.afterSync()
             }
         } else {
-            guard !text.isEmpty else { return }
+            guard !text.isEmpty || !uploads.isEmpty else { return }
             syncInFlight = true
             syncState = .syncing
             let folder = targetFolderID
             // Referencia fuerte a propósito: si cierras la adhesiva mientras se crea, hay que saber su id para borrarla.
-            NotesSync.shared.create(text: text, folderID: folder) { [self] id in
+            NotesSync.shared.create(text: text, folderID: folder, attach: paths) { [self] id in
                 self.syncInFlight = false
                 if self.discardWhenCreated {
                     if let id, !id.isEmpty { AppDelegate.shared?.discardNote(id) }
@@ -539,6 +788,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                 if let id, !id.isEmpty {
                     self.sticky.noteID = id
                     self.sticky.lastSynced = text
+                    self.markUploaded(uploads)
                     if self.sticky.folderID == nil { self.sticky.folderID = folder }
                     self.persist()
                     self.lastSyncDate = Date()
@@ -547,6 +797,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                 self.afterSync()
             }
         }
+    }
+
+    private func markUploaded(_ names: [String]) {
+        guard !names.isEmpty, var list = sticky.attachments else { return }
+        for i in list.indices where names.contains(list[i].name) { list[i].uploaded = true }
+        sticky.attachments = list
+        attachBar.set(list)
     }
 
     private func afterSync() {
@@ -607,6 +864,11 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     func colorMenu() -> NSMenu {
         let m = NSMenu()
+        let cat = NSMenuItem(title: "Categoría", action: nil, keyEquivalent: "")
+        if let c = StickyCategory.find(sticky.categoryID) { cat.title = "Categoría: \(c.title)" }
+        cat.submenu = categoryMenu()
+        m.addItem(cat)
+        m.addItem(.separator())
         for c in PaperColor.all {
             let item = NSMenuItem(title: c.name, action: #selector(colorPicked(_:)), keyEquivalent: "")
             item.target = self
@@ -615,6 +877,10 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             item.state = c.key == sticky.color ? .on : .off
             m.addItem(item)
         }
+        let other = NSMenuItem(title: "Otro color…", action: #selector(customColor), keyEquivalent: "")
+        other.target = self
+        if sticky.color.hasPrefix("#") { other.state = .on; other.image = Self.swatch(PaperColor.named(sticky.color).base) }
+        m.addItem(other)
         m.addItem(.separator())
         let d = NSMenuItem(title: "Usar este estilo para notas nuevas", action: #selector(defaultPicked), keyEquivalent: "")
         d.target = self
@@ -670,6 +936,8 @@ final class PaperView: NSView {
     var color = PaperColor.all[0] { didSet { needsDisplay = true } }
     let toolbar = StickyToolbar()
     private let grip = ResizeGrip()
+    /// «🟢 MAKERS» en la franja de arriba; se aparta cuando aparece la barra.
+    private let categoryLabel = NSTextField(labelWithString: "")
     private var tracking: NSTrackingArea?
 
     private static let grain: NSColor = {
@@ -688,9 +956,12 @@ final class PaperView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        addSubview(categoryLabel)
         addSubview(toolbar)
         addSubview(grip)
         toolbar.alphaValue = 0
+        categoryLabel.lineBreakMode = .byTruncatingTail
+        categoryLabel.isHidden = true
         layoutChrome()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -711,6 +982,7 @@ final class PaperView: NSView {
     private func layoutChrome() {
         let p = paperRect
         toolbar.frame = NSRect(x: p.minX, y: p.maxY - PaperInset.bar, width: p.width, height: PaperInset.bar)
+        categoryLabel.frame = NSRect(x: p.minX + 12, y: p.maxY - PaperInset.bar + 5, width: p.width - 24, height: 16)
         grip.frame = NSRect(x: p.maxX - 26, y: p.minY - 4, width: 30, height: 30)
     }
 
@@ -730,12 +1002,20 @@ final class PaperView: NSView {
         }
     }
 
+    func setCategory(_ title: String?, ink: NSColor) {
+        categoryLabel.isHidden = title == nil
+        categoryLabel.attributedStringValue = NSAttributedString(string: (title ?? "").uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: ink.withAlphaComponent(0.72), .kern: 0.6])
+        categoryLabel.alphaValue = 1 - toolbar.alphaValue
+    }
+
     override func mouseEntered(with event: NSEvent) { fade(1) }
     override func mouseExited(with event: NSEvent) { fade(0) }
     private func fade(_ a: CGFloat) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
             toolbar.animator().alphaValue = a
+            categoryLabel.animator().alphaValue = 1 - a
         }
     }
 
@@ -876,8 +1156,10 @@ final class RoundToolButton: NSView {
         tint.withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: circle).fill()
 
-        let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            .applying(.init(paletteColors: [tint.withAlphaComponent(hovering ? 0.95 : 0.7)]))
+        let ink = tint.withAlphaComponent(hovering ? 0.95 : 0.7)
+        // La carita con un solo color sale como un círculo lleno: con color jerárquico se ven los rasgos.
+        let colors: NSImage.SymbolConfiguration = symbol == "smiley" ? .init(hierarchicalColor: ink) : .init(paletteColors: [ink])
+        let cfg = NSImage.SymbolConfiguration(pointSize: symbol == "smiley" ? 11 : 10, weight: .semibold).applying(colors)
         guard let img = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(cfg) else { return }
         let sz = img.size
@@ -889,13 +1171,14 @@ final class StickyToolbar: NSView {
     weak var controller: StickyController? { didSet { refresh() } }
     private let close = RoundToolButton(symbol: "xmark", tip: "Eliminar nota")
     private let pinButton = RoundToolButton(symbol: "pin.fill", tip: "Delante de todo")
-    private let color = RoundToolButton(symbol: "paintpalette", tip: "Color")
-    private let font = RoundToolButton(symbol: "textformat", tip: "Tipografía")
+    private let color = RoundToolButton(symbol: "paintpalette", tip: "Color y categoría")
+    private let font = RoundToolButton(symbol: "textformat", tip: "Formato: título, negrita, cursiva, tabla y tipo de letra")
     private let check = RoundToolButton(symbol: "checklist", tip: "Lista con casillas (⇧⌘L)")
-    private let table = RoundToolButton(symbol: "tablecells", tip: "Insertar tabla (⌥⌘T)")
+    private let clip = RoundToolButton(symbol: "paperclip", tip: "Adjuntar archivo (⇧⌘A) · también puedes arrastrarlo a la nota")
+    private let emoji = RoundToolButton(symbol: "smiley", tip: "Emojis (⌃⌘Espacio)")
     private let sync = RoundToolButton(symbol: "checkmark.icloud", tip: "Sincronización")
     private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⌃⌥N)")
-    private var all: [RoundToolButton] { [close, pinButton, color, font, check, table, sync, add] }
+    private var all: [RoundToolButton] { [close, pinButton, color, font, check, clip, emoji, sync, add] }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -907,12 +1190,15 @@ final class StickyToolbar: NSView {
             self?.controller?.syncMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
         check.onClick = { [weak self] _ in self?.controller?.toggleChecklist() }
-        table.onClick = { [weak self] _ in self?.controller?.insertTable() }
+        clip.onClick = { [weak self] _ in self?.controller?.attachFile() }
+        emoji.onClick = { [weak self] b in
+            self?.controller?.emojiMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+        }
         color.onClick = { [weak self] b in
             self?.controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
         font.onClick = { [weak self] b in
-            self?.controller?.fontMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+            self?.controller?.formatMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -934,19 +1220,19 @@ final class StickyToolbar: NSView {
         sync.toolTip = c.syncTooltip
     }
 
-    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa ☑ ▦ en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
+    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa ☑ 📎 😀 en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
     override func layout() {
         super.layout()
-        let s: CGFloat = 20, gap: CGFloat = 6, m: CGFloat = 8
+        let s: CGFloat = 19, gap: CGFloat = 5, m: CGFloat = 7
         let y = (bounds.height - s) / 2
         close.frame = NSRect(x: m, y: y, width: s, height: s)
         pinButton.frame = NSRect(x: m + s + gap, y: y, width: s, height: s)
         add.frame = NSRect(x: bounds.maxX - m - s, y: y, width: s, height: s)
         sync.frame = NSRect(x: bounds.maxX - m - 2 * s - gap, y: y, width: s, height: s)
-        // Centro: 🎨 Aa ☑ ▦
-        let cw = 4 * s + 3 * gap
+        // Centro: 🎨 Aa ☑ 📎 😀
+        let cw = 5 * s + 4 * gap
         var x = bounds.midX - cw / 2
-        for b in [color, font, check, table] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
+        for b in [color, font, check, clip, emoji] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
     }
 
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
@@ -978,6 +1264,29 @@ final class ResizeGrip: NSView {
 
 final class PlaceholderTextView: NSTextView {
     var placeholder = "Escribe aquí…"
+    /// Archivos soltados o pegados en la nota: se adjuntan (no se escribe su ruta).
+    var onDropFiles: (([URL]) -> Void)?
+
+    private static func fileURLs(_ pb: NSPasteboard) -> [URL] {
+        (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.fileURLs(sender.draggingPasteboard).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.fileURLs(sender.draggingPasteboard).isEmpty ? super.draggingUpdated(sender) : .copy
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = Self.fileURLs(sender.draggingPasteboard)
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        onDropFiles?(urls)
+        return true
+    }
+    override func paste(_ sender: Any?) {
+        let urls = Self.fileURLs(.general)
+        if !urls.isEmpty { onDropFiles?(urls) } else { super.paste(sender) }
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
