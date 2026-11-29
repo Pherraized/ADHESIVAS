@@ -18,8 +18,10 @@ final class HotKeys {
             var hk = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
+            // Carbon nos llama ya en el hilo principal: sin saltos de cola, la nota aparece antes.
             let id = hk.id
-            DispatchQueue.main.async { HotKeys.shared.handlers[id]?() }
+            if Thread.isMainThread { HotKeys.shared.handlers[id]?() }
+            else { DispatchQueue.main.async { HotKeys.shared.handlers[id]?() } }
             return noErr
         }, 1, &spec, nil, nil)
     }

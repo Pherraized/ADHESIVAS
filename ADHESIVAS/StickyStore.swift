@@ -35,12 +35,13 @@ final class StickyStore {
     /// En modo captura (--snapshot) no se escribe nada en disco.
     var readOnly = false
 
-    private var fileURL: URL {
+    /// Se calcula una vez (antes se recalculaba, creando la carpeta, en cada guardado).
+    private lazy var fileURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ADHESIVAS", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("notas.json")
-    }
+    }()
 
     func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }

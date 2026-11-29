@@ -1,11 +1,20 @@
 import Foundation
+import os
 
-struct RemoteNote: Decodable {
+/// Registro de diagnóstico (Consola › subsistema com.pabloherraiz.adhesivas).
+enum Log {
+    static let app = Logger(subsystem: "com.pabloherraiz.adhesivas", category: "app")
+    static let sync = Logger(subsystem: "com.pabloherraiz.adhesivas", category: "sync")
+}
+
+/// Una nota leída de Notas. `text` es nil si no ha cambiado desde la última lectura (no se descarga su HTML).
+struct RemoteNote {
     let id: String
-    let html: String
+    let text: String?
     let folderID: String
     let folder: String
-    var text: String { NotesHTML.toText(html) }
+    /// Fecha de modificación en Notas (milisegundos), para no volver a descargar lo que no ha cambiado.
+    let modified: Double
 }
 
 /// Sincroniza con una carpeta de la app Notas mediante JavaScript for Automation (osascript).
@@ -97,17 +106,39 @@ final class NotesSync {
 
     /// Notas de la carpeta ADHESIVAS (de ahí salen adhesivas nuevas) y, además, las notas ya enlazadas
     /// estén en la carpeta que estén. Las que están en «Recently Deleted» cuentan como borradas.
-    func list(tracked: [String], _ done: @escaping ([RemoteNote]?) -> Void) {
+    /// `known` = id → fecha de modificación ya leída: de esas notas, si no han cambiado, solo se pide la fecha
+    /// (antes se descargaba y analizaba el HTML de todas cada 20 s).
+    func list(tracked: [String], known: [String: Double], _ done: @escaping ([RemoteNote]?) -> Void) {
         let js = Self.helpers + """
         function run(argv) {
           const N = Application('Notes');
           const f = folder(N, argv[0]);
           const tracked = JSON.parse(argv[1]);
+          const known = JSON.parse(argv[2]);
           const res = {};
+          const ms = d => d ? d.getTime() : 0;
           const ids = f.notes.id();
-          const bodies = f.notes.body();
+          const dates = f.notes.modificationDate();
           const fid = f.id(), fname = f.name();
-          for (let i = 0; i < ids.length; i++) res[ids[i]] = {id: ids[i], html: bodies[i] || '', folderID: fid, folder: fname};
+          const changed = [];
+          for (let i = 0; i < ids.length; i++) {
+            const m = ms(dates[i]);
+            res[ids[i]] = {id: ids[i], folderID: fid, folder: fname, modified: m};
+            if (known[ids[i]] !== m) changed.push(ids[i]);
+          }
+          if (changed.length > 0) {
+            let done = false;
+            if (changed.length * 2 > ids.length) {
+              // Muchas cambiadas: todo de una vez, si el orden no se ha movido entre medias.
+              const bodies = f.notes.body();
+              const again = f.notes.id();
+              if (again.length === ids.length && again.every((x, i) => x === ids[i])) {
+                for (const id of changed) res[id].html = bodies[ids.indexOf(id)] || '';
+                done = true;
+              }
+            }
+            if (!done) for (const id of changed) { try { res[id].html = f.notes.byId(id).body() || ''; } catch (e) { delete res[id]; } }
+          }
           for (const id of tracked) {
             if (res[id]) continue;
             try {
@@ -115,19 +146,31 @@ final class NotesSync {
               const c = n.container();
               const cname = c.name();
               if (cname === 'Recently Deleted') continue;
-              res[id] = {id: id, html: n.body() || '', folderID: c.id(), folder: cname};
+              const m = ms(n.modificationDate());
+              const r = {id: id, folderID: c.id(), folder: cname, modified: m};
+              if (known[id] !== m) r.html = n.body() || '';
+              res[id] = r;
             } catch (e) {}
           }
           return JSON.stringify({account: N.defaultAccount().name(), notes: Object.values(res)});
         }
         """
-        let trackedJSON = (try? String(data: JSONEncoder().encode(tracked), encoding: .utf8) ?? "[]") ?? "[]"
-        run(js, [Self.folderName, trackedJSON]) { out in
-            struct Payload: Decodable { let account: String; let notes: [RemoteNote] }
+        let enc = JSONEncoder()
+        let trackedJSON = (try? enc.encode(tracked)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let knownJSON = (try? enc.encode(known)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        struct Raw: Decodable { let id: String; let html: String?; let folderID: String; let folder: String; let modified: Double }
+        struct Payload: Decodable { let account: String; let notes: [Raw] }
+        // El HTML se analiza en la cola, no en el hilo principal (que es el que dibuja y recibe el teclado).
+        run(js, [Self.folderName, trackedJSON, knownJSON], parse: { out -> (String, [RemoteNote])? in
             guard let out, let data = out.data(using: .utf8),
-                  let p = try? JSONDecoder().decode(Payload.self, from: data) else { done(nil); return }
-            self.accountName = p.account
-            done(p.notes)
+                  let p = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+            let notes = p.notes.map { RemoteNote(id: $0.id, text: $0.html.map(NotesHTML.toText), folderID: $0.folderID,
+                                                 folder: $0.folder, modified: $0.modified) }
+            return (p.account, notes)
+        }) { [weak self] result in
+            guard let result else { done(nil); return }
+            self?.accountName = result.0
+            done(result.1)
         }
     }
 
@@ -187,6 +230,11 @@ final class NotesSync {
     private static let timeout: TimeInterval = 90
 
     private func run(_ script: String, _ args: [String], _ done: @escaping (String?) -> Void) {
+        run(script, args, parse: { $0 }, done)
+    }
+
+    /// `parse` se ejecuta en la cola (fuera del hilo principal); `done`, en el hilo principal.
+    private func run<T>(_ script: String, _ args: [String], parse: @escaping (String?) -> T, _ done: @escaping (T) -> Void) {
         queue.async { [weak self] in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -200,8 +248,12 @@ final class NotesSync {
                 try p.run()
                 let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + Self.timeout, execute: watchdog)
+                // stderr en paralelo: si osascript escribe mucho en él, no se bloquea esperando a que lo leamos.
+                var e = Data()
+                let errDone = DispatchSemaphore(value: 0)
+                DispatchQueue.global().async { e = err.fileHandleForReading.readDataToEndOfFile(); errDone.signal() }
                 let o = out.fileHandleForReading.readDataToEndOfFile()
-                let e = err.fileHandleForReading.readDataToEndOfFile()
+                errDone.wait()
                 p.waitUntilExit()
                 watchdog.cancel()
                 if p.terminationReason == .uncaughtSignal {
@@ -217,15 +269,17 @@ final class NotesSync {
                     } else {
                         errorText = "Error con Notas"
                     }
+                    Log.sync.error("osascript: \(msg, privacy: .public)")
                 }
             } catch {
                 errorText = "No se pudo lanzar osascript"
             }
+            let value = parse(result)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let errorText { self.lastError = errorText; self.onError?(errorText) }
                 else { self.lastError = nil; self.lastSync = Date() }
-                done(result)
+                done(value)
             }
         }
     }

@@ -34,6 +34,8 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var missedInNotes = 0
     /// La has eliminado mientras se creaba en Notas: en cuanto Notas devuelva su id, se borra allí.
     var discardWhenCreated = false
+    /// Fecha de modificación en Notas de lo último leído (solo en memoria: al arrancar se lee todo una vez).
+    var remoteModified: Double?
     /// Último texto de Notas del que ya se guardó copia por conflicto (para no repetirla en cada lectura).
     private var lastConflictCopy: String?
 
@@ -194,6 +196,8 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         paper.toolbar.refresh()
     }
 
+    private static let hourFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
+
     var syncTooltip: String {
         let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(folderPath)"
         switch syncState {
@@ -201,8 +205,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case .syncing: return "Sincronizando con \(place)…"
         case .error: return "No se pudo sincronizar: \(NotesSync.shared.lastError ?? "error") · pulsa para reintentar"
         case .synced:
-            let f = DateFormatter(); f.dateFormat = "HH:mm"
-            let when = lastSyncDate.map { " · \(f.string(from: $0))" } ?? ""
+            let when = lastSyncDate.map { " · \(Self.hourFormat.string(from: $0))" } ?? ""
             return "Sincronizada en \(place)\(when) · pulsa para abrirla en Notas"
         }
     }
@@ -281,16 +284,22 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     /// Casillas marcadas tachadas y tablas en letra de ancho fijo con las «|» suaves.
-    func decorate() {
+    /// Con `range`, solo los párrafos tocados (al escribir); sin él, toda la nota (al cambiar estilo o texto de Notas).
+    func decorate(_ range: NSRange? = nil) {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
         let ink = PaperColor.named(sticky.color).ink
         let base = baseAttributes()
         let mono = StickyStyle.font("Courier", sticky.fontSize)
         let ns = storage.string as NSString
+        var area = NSRange(location: 0, length: ns.length)
+        if let range {
+            let loc = min(range.location, ns.length)
+            area = ns.paragraphRange(for: NSRange(location: loc, length: min(range.length, ns.length - loc)))
+        }
         storage.beginEditing()
-        storage.setAttributes(base, range: NSRange(location: 0, length: ns.length))
-        var loc = 0
-        while loc < ns.length {
+        storage.setAttributes(base, range: area)
+        var loc = area.location
+        while loc < NSMaxRange(area) {
             let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
             let line = ns.substring(with: lr)
             if let f = line.first, f == NotesHTML.checked || f == NotesHTML.unchecked {
@@ -472,8 +481,23 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     // MARK: Texto y sincronización
 
+    /// Zona que va a cambiar (en posiciones del texto nuevo), para restilar solo esa parte.
+    private var editedRange: NSRange?
+    private var editedMany = false
+
+    func textView(_ tv: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if ranges.count == 1, let r = ranges.first?.rangeValue, editedRange == nil, !editedMany {
+            editedRange = NSRange(location: r.location, length: (replacementStrings?.first as NSString?)?.length ?? 0)
+        } else {
+            editedMany = true
+        }
+        return true
+    }
+
     func textDidChange(_ notification: Notification) {
-        decorate()
+        if editedMany { decorate() } else { decorate(editedRange ?? NSRange(location: 0, length: (textView.string as NSString).length)) }
+        editedRange = nil
+        editedMany = false
         sticky.text = textView.string
         persist()
         scheduleSync(immediately: false)
@@ -530,10 +554,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     /// Texto que llega de Notas. Si aquí no se ha tocado nada desde la última vez, manda Notas; si no, gana lo local.
-    func receiveRemote(_ remoteText: String) {
+    /// Devuelve false si no se ha podido procesar ahora (estás escribiendo o se está enviando): se reintenta luego.
+    @discardableResult
+    func receiveRemote(_ remoteText: String) -> Bool {
         let r = StickyText.normalize(remoteText)
         let last = StickyText.normalize(sticky.lastSynced ?? "")
-        guard r != last, !syncInFlight, pendingSync == nil, !textView.hasMarkedText() else { return }
+        if r == last { return true }
+        guard !syncInFlight, pendingSync == nil, !textView.hasMarkedText() else { return false }
         let local = StickyText.normalize(textView.string)
         if local == last || local == r {
             let sel = textView.selectedRange()
@@ -552,6 +579,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             saveConflictCopy(r, last: last)
             scheduleSync(immediately: true)
         }
+        return true
     }
 
     private func saveConflictCopy(_ remote: String, last: String) {

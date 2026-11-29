@@ -130,8 +130,20 @@ enum NotesHTML {
 
     // MARK: Regex
 
+    /// Las expresiones se compilan una vez (antes se recompilaban en cada nota y en cada sincronización).
+    private static let regexLock = NSLock()
+    nonisolated(unsafe) private static var regexCache: [String: NSRegularExpression] = [:]
+
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        regexLock.lock(); defer { regexLock.unlock() }
+        if let r = regexCache[pattern] { return r }
+        let r = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive])
+        regexCache[pattern] = r
+        return r
+    }
+
     private static func matches(_ s: String, _ pattern: String) -> [[String]] {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) else { return [] }
+        guard let re = regex(pattern) else { return [] }
         let ns = s as NSString
         return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in
             (0..<m.numberOfRanges).map { i in
@@ -142,7 +154,7 @@ enum NotesHTML {
     }
 
     private static func replace(_ s: String, _ pattern: String, _ f: ([String]) -> String) -> String {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) else { return s }
+        guard let re = regex(pattern) else { return s }
         let ns = s as NSString
         var out = ""
         var last = 0

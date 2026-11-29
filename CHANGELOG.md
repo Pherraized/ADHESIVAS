@@ -1,7 +1,17 @@
 # ADHESIVAS · historial de versiones
 
-## 1.6 · 29/11/2026 — Más solidez (pendiente de probar en el Mac)
-Revisión de todo el código. Nada de esto está probado todavía: se ha escrito en la nube, que no compila apps de Mac.
+## 1.6 · 29/11/2026 — Más rápida y más sólida
+Compilada e instalada en el Mac sin errores ni avisos (probado). Sincronización probada con una nota «PRUEBA»: llega con casilla y tabla, un cambio hecho en Notas llega a la adhesiva y, al borrarla en Notas, la adhesiva se cierra (probado). ⌃⌥N y ⌃⌥S quedan registrados sin conflicto con otras apps (probado); falta que Pablo pulse ⌃⌥N con el teclado real.
+
+Más rápida:
+- Escribir en notas largas va más fluido: en cada tecla solo se vuelve a dar estilo (casillas, tablas) al párrafo que cambias, no a toda la nota.
+- La sincronización cada 20 s ya no descarga todas las notas: pregunta a Notas la fecha de cada una y solo baja las que han cambiado. Con notas con imágenes se nota mucho.
+- El texto que llega de Notas se procesa en segundo plano, sin frenar la pantalla ni el teclado.
+- ⌃⌥N abre la nota sin esperas intermedias.
+- Si Notas devolvía muchos errores de golpe, la sincronización podía quedarse esperando; ya no.
+- Registro de diagnóstico en la app Consola (subsistema com.pabloherraiz.adhesivas): atajos, notas nuevas y errores con Notas.
+
+Más sólida (revisión de todo el código):
 - Clic en ☐/☑ más fiable: ahora solo marca si pinchas sobre la casilla (antes también acertaba en el espacio de después y en el margen), un doble clic ya no la marca y desmarca a la vez, ⇧ o ⌘ + clic seleccionan texto como siempre, y ⌘Z deshace solo la casilla. Preparado para el motor de texto nuevo de macOS (TextKit 2).
 - Si cambias a la vez una adhesiva y la misma nota en Notas (por ejemplo en el iPhone), sigue ganando la adhesiva, pero lo que había en Notas ya no se pierde: se guarda en una nota nueva «COPIA DE NOTAS (conflicto fecha hora)» en la misma carpeta.
 - Una nota ya no desaparece por un fallo puntual al leer Notas: tiene que faltar en dos lecturas seguidas (unos 40 s). Tampoco se cierra si estabas escribiendo en ella en ese momento.

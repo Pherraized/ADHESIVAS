@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hotKeyProblems.append("⌃⌥S")
         }
 
+        Log.app.info("Atajos: \(self.hotKeyProblems.isEmpty ? "registrados" : "fallan " + self.hotKeyProblems.joined(separator: ","), privacy: .public)")
+
         // launchd cierra el agente con SIGTERM (al cerrar sesión o al desactivar el arranque):
         // así se cierra como con «Salir», guardando antes lo pendiente.
         signal(SIGTERM, SIG_IGN)
@@ -68,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         LaunchAgent.ensureOnFirstRun()
 
-        NotesSync.shared.onError = { [weak self] _ in self?.refreshStatusMenu() }
+        // El menú de la barra se rehace al abrirlo (menuNeedsUpdate): no hace falta rehacerlo en cada sincronización.
         NotesSync.shared.refreshFolders()
         folderTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in NotesSync.shared.refreshFolders() }
         syncNow()
@@ -130,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        frame: NSRect(origin: origin, size: size), lastSynced: noteID != nil ? text : nil, onTop: d.onTop)
         StickyStore.shared.upsert(s)
         let c = open(s, focus: focus)
+        if focus { Log.app.info("Nota nueva (activa: \(NSApp.isActive), teclado en la nota: \(c.panel.isKeyWindow))") }
         if noteID == nil && !text.isEmpty { c.scheduleSync(immediately: true) }
         return c
     }
@@ -183,12 +186,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for c in controllers.values where c.needsPush { c.scheduleSync(immediately: true) }
         guard !listing else { return }
         listing = true
-        let tracked = controllers.values.compactMap { $0.sticky.noteID }
-        NotesSync.shared.list(tracked: tracked) { [weak self] remote in
+        var tracked: [String] = [], known: [String: Double] = [:]
+        for c in controllers.values {
+            guard let nid = c.sticky.noteID else { continue }
+            tracked.append(nid)
+            if let m = c.remoteModified { known[nid] = m }
+        }
+        NotesSync.shared.list(tracked: tracked, known: known) { [weak self] remote in
             self?.listing = false
-            guard let self, let remote else { self?.refreshStatusMenu(); return }
+            guard let self, let remote else { return }
             self.apply(remote: remote)
-            self.refreshStatusMenu()
         }
     }
 
@@ -202,7 +209,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             known.insert(nid)
             if let r = byID[nid] {
                 c.missedInNotes = 0
-                c.receiveRemote(r.text)
+                // Solo se apunta la fecha si el texto se ha procesado: si la nota estaba ocupada
+                // (escribiendo, enviando), se vuelve a leer en la siguiente sincronización.
+                if let text = r.text, c.receiveRemote(text) { c.remoteModified = r.modified }
                 c.updateFolder(id: r.folderID, name: r.folder)
                 c.markSyncedFromList()
             } else if c.sticky.lastSynced != nil && !c.syncInFlight && !c.hasPendingEdits {
@@ -214,16 +223,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         for r in remote where !known.contains(r.id) && !deletedNoteIDs.contains(r.id) {
-            newSticky(focus: false, text: StickyText.normalize(r.text), noteID: r.id)
+            guard let text = r.text else { continue }
+            let c = newSticky(focus: false, text: StickyText.normalize(text), noteID: r.id)
+            c.remoteModified = r.modified
+            Log.sync.info("Nota nueva desde Notas")
         }
     }
+
+    private static let timeFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
 
     func syncStatusLine() -> String {
         if let e = NotesSync.shared.lastError { return "⚠︎ " + e }
         let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") · notas nuevas en \(defaultFolderPath)"
         guard let d = NotesSync.shared.lastSync else { return place }
-        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-        return "✓ Sincronizado con \(place) · \(f.string(from: d))"
+        return "✓ Sincronizado con \(place) · \(Self.timeFormat.string(from: d))"
     }
 
     // MARK: Menús
@@ -323,13 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "")
         menu.addItem(withTitle: "Abrir Notas", action: #selector(openNotes), keyEquivalent: "")
-        let status: String
-        if let e = NotesSync.shared.lastError { status = "⚠︎ " + e }
-        else if let d = NotesSync.shared.lastSync {
-            let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            status = "✓ Sincronizado con Notas › \(NotesSync.shared.accountName ?? "iCloud") · notas nuevas en \(defaultFolderPath) · \(f.string(from: d))"
-        } else { status = "Carpeta de Notas: «\(NotesSync.folderName)»" }
-        let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
+        let s = menu.addItem(withTitle: syncStatusLine(), action: nil, keyEquivalent: "")
         s.isEnabled = false
         if !hotKeyProblems.isEmpty {
             let hk = menu.addItem(withTitle: "⚠︎ No funciona \(hotKeyProblems.joined(separator: " ni ")): lo usa otra app", action: nil, keyEquivalent: "")
