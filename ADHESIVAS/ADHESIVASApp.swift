@@ -217,10 +217,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cerrar nota", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        edit.addItem(withTitle: "Letra más grande", action: #selector(StickyController.biggerFont), keyEquivalent: "+")
-        edit.addItem(withTitle: "Letra más pequeña", action: #selector(StickyController.smallerFont), keyEquivalent: "-")
         editItem.submenu = edit
         main.addItem(editItem)
+
+        let fmtItem = NSMenuItem()
+        let fmt = NSMenu(title: "Formato")
+        let cl = fmt.addItem(withTitle: "Lista con casillas", action: #selector(StickyController.toggleChecklist), keyEquivalent: "l")
+        cl.keyEquivalentModifierMask = [.command, .shift]
+        let tb = fmt.addItem(withTitle: "Insertar tabla", action: #selector(StickyController.insertTable), keyEquivalent: "t")
+        tb.keyEquivalentModifierMask = [.command, .option]
+        fmt.addItem(.separator())
+        fmt.addItem(withTitle: "Letra más grande", action: #selector(StickyController.biggerFont), keyEquivalent: "+")
+        fmt.addItem(withTitle: "Letra más pequeña", action: #selector(StickyController.smallerFont), keyEquivalent: "-")
+        fmtItem.submenu = fmt
+        main.addItem(fmtItem)
         NSApp.mainMenu = main
     }
 

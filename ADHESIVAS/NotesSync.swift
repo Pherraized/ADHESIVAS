@@ -2,7 +2,8 @@ import Foundation
 
 struct RemoteNote: Decodable {
     let id: String
-    let text: String
+    let html: String
+    var text: String { NotesHTML.toText(html) }
 }
 
 /// Sincroniza con una carpeta de la app Notas mediante JavaScript for Automation (osascript).
@@ -36,9 +37,9 @@ final class NotesSync {
           const N = Application('Notes');
           const f = folder(N, argv[0]);
           const ids = f.notes.id();
-          const texts = f.notes.plaintext();
+          const bodies = f.notes.body();
           const out = [];
-          for (let i = 0; i < ids.length; i++) out.push({id: ids[i], text: texts[i] || ''});
+          for (let i = 0; i < ids.length; i++) out.push({id: ids[i], html: bodies[i] || ''});
           return JSON.stringify({account: N.defaultAccount().name(), notes: out});
         }
         """
@@ -60,7 +61,7 @@ final class NotesSync {
           return n.id();
         }
         """
-        run(js, [Self.folderName, Self.html(text)]) { done($0?.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        run(js, [Self.folderName, NotesHTML.fromText(text)]) { done($0?.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     func update(noteID: String, text: String, _ done: @escaping (Bool) -> Void) {
@@ -71,7 +72,7 @@ final class NotesSync {
           return 'ok';
         }
         """
-        run(js, [noteID, Self.html(text)]) { done($0 != nil) }
+        run(js, [noteID, NotesHTML.fromText(text)]) { done($0 != nil) }
     }
 
     /// Abre la nota en la app Notas.
@@ -99,17 +100,6 @@ final class NotesSync {
     }
 
     // MARK: Interno
-
-    static func html(_ text: String) -> String {
-        let lines = StickyText.normalize(text).components(separatedBy: "\n")
-        return lines.map { line -> String in
-            if line.isEmpty { return "<div><br></div>" }
-            let esc = line.replacingOccurrences(of: "&", with: "&amp;")
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-            return "<div>\(esc)</div>"
-        }.joined()
-    }
 
     private func run(_ script: String, _ args: [String], _ done: @escaping (String?) -> Void) {
         queue.async { [weak self] in

@@ -65,7 +65,7 @@ enum Snapshot {
         StickyStore.shared.readOnly = true
         var y: CGFloat = 0
         var images: [NSBitmapImageRep] = []
-        for (color, font, text) in [("amarillo", "Courier", "Llamar a Javi\nRevisar presupuesto"),
+        for (color, font, text) in [("amarillo", "Courier", "COMPRA\n☑ Pan\n☐ Leche\n☐ Café\n| Día   | Rodaje |\n| Lunes | Madrid |"),
                                     ("rosa", "Marker Felt", ""),
                                     ("gris", ".AppleSystemUIFont", "Nota en gris")] {
             let s = Sticky(id: UUID(), noteID: nil, text: text, color: color, fontName: font, fontSize: 17,

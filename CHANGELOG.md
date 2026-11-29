@@ -1,5 +1,12 @@
 # ADHESIVAS · historial de versiones
 
+## 1.4 · 29/11/2026 — Listas con casillas y tablas
+- Listas con casillas ☐/☑: botón de lista en la barra o ⇧⌘L (como en Notas). Intro crea otra casilla; Intro en una casilla vacía termina la lista. Las marcadas se ven tachadas (probado con captura). Clic en la casilla para marcarla (pendiente de que lo pruebe Pablo).
+- En Notas las casillas llegan como texto ☐/☑, que se ve en el Mac y en el iPhone y se sincroniza en los dos sentidos. Notas no deja crear casillas de verdad desde otra app.
+- Tablas: botón de tabla o ⌥⌘T. En la adhesiva se ven como filas «| a | b |» en letra de ancho fijo; en Notas son tablas de verdad, y las tablas hechas en Notas llegan alineadas a la adhesiva (probado en los dos sentidos). Tab salta a la celda siguiente; Intro añade fila; Intro en una fila vacía termina la tabla.
+- Al insertar una tabla con el cursor dentro de otra, la nueva va debajo y no parte la fila.
+- La sincronización lee el HTML de Notas en vez del texto plano.
+
 ## 1.3 · 29/11/2026 — Delante o detrás, estado de sincronización y Courier
 - Chincheta en cada nota: delante de todas las apps (como un post-it) o detrás de las apps, sobre el escritorio. En el menú de la app y en el del Dock: «Todas delante» / «Todas detrás».
 - Nube en cada nota con el estado: sin guardar en Notas, sincronizando, sincronizada (con hora) o error. Al pulsarla con la nota sincronizada, la abre en Notas. Su texto de ayuda dice dónde está: Notas › ICLOUD › ADHESIVAS.

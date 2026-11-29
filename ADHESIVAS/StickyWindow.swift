@@ -48,7 +48,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 170, height: 150)
+        panel.minSize = NSSize(width: 236, height: 150)
         panel.delegate = self
         panel.contentView = paper
         panel.setFrame(Self.onScreen(sticky.frame), display: false)
@@ -181,24 +181,168 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     // MARK: Estilo
 
+    private func baseAttributes() -> [NSAttributedString.Key: Any] {
+        let color = PaperColor.named(sticky.color)
+        let ps = NSMutableParagraphStyle()
+        ps.lineSpacing = 2
+        return [.font: StickyStyle.font(sticky.fontName, sticky.fontSize), .foregroundColor: color.ink, .paragraphStyle: ps]
+    }
+
     private func applyStyle() {
         let color = PaperColor.named(sticky.color)
         paper.color = color
-        let font = StickyStyle.font(sticky.fontName, sticky.fontSize)
-        let ps = NSMutableParagraphStyle()
-        ps.lineSpacing = 2
-        textView.font = font
+        let base = baseAttributes()
+        textView.font = base[.font] as? NSFont
         textView.textColor = color.ink
         textView.insertionPointColor = color.ink
-        textView.defaultParagraphStyle = ps
-        textView.typingAttributes = [.font: font, .foregroundColor: color.ink, .paragraphStyle: ps]
-        if let storage = textView.textStorage {
-            storage.setAttributes([.font: font, .foregroundColor: color.ink, .paragraphStyle: ps],
-                                  range: NSRange(location: 0, length: storage.length))
-        }
+        textView.defaultParagraphStyle = base[.paragraphStyle] as? NSParagraphStyle
+        textView.typingAttributes = base
         textView.selectedTextAttributes = [.backgroundColor: color.ink.withAlphaComponent(0.18)]
+        decorate()
         paper.needsDisplay = true
         paper.toolbar.tint(color.ink)
+    }
+
+    /// Casillas marcadas tachadas y tablas en letra de ancho fijo con las «|» suaves.
+    func decorate() {
+        guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
+        let ink = PaperColor.named(sticky.color).ink
+        let base = baseAttributes()
+        let mono = StickyStyle.font("Courier", sticky.fontSize)
+        let ns = storage.string as NSString
+        storage.beginEditing()
+        storage.setAttributes(base, range: NSRange(location: 0, length: ns.length))
+        var loc = 0
+        while loc < ns.length {
+            let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
+            let line = ns.substring(with: lr)
+            if let f = line.first, f == NotesHTML.checked || f == NotesHTML.unchecked {
+                storage.addAttribute(.foregroundColor, value: ink.withAlphaComponent(0.75), range: NSRange(location: lr.location, length: 1))
+                if f == NotesHTML.checked && lr.length > 2 {
+                    storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                           .foregroundColor: ink.withAlphaComponent(0.45)],
+                                          range: NSRange(location: lr.location + 2, length: lr.length - 2))
+                }
+            } else if NotesHTML.isTableLine(line) {
+                storage.addAttribute(.font, value: mono, range: lr)
+                for i in 0..<lr.length where ns.character(at: lr.location + i) == 124 { // «|»
+                    storage.addAttribute(.foregroundColor, value: ink.withAlphaComponent(0.3), range: NSRange(location: lr.location + i, length: 1))
+                }
+            }
+            loc = NSMaxRange(lr)
+        }
+        storage.endEditing()
+        textView.typingAttributes = base
+    }
+
+    // MARK: Casillas y tablas
+
+    private func lineInfo() -> (range: NSRange, text: String) {
+        let ns = textView.string as NSString
+        let lr = ns.lineRange(for: NSRange(location: textView.selectedRange().location, length: 0))
+        var line = ns.substring(with: lr)
+        if line.hasSuffix("\n") { line.removeLast() }
+        return (NSRange(location: lr.location, length: (line as NSString).length), line)
+    }
+
+    private func replace(_ r: NSRange, with str: String, caret: Int? = nil) {
+        guard textView.shouldChangeText(in: r, replacementString: str) else { return }
+        textView.textStorage?.replaceCharacters(in: r, with: str)
+        textView.didChangeText()
+        if let caret { textView.setSelectedRange(NSRange(location: caret, length: 0)) }
+    }
+
+    /// ⇧⌘L: convierte las líneas seleccionadas en casillas (o las quita si ya lo son).
+    @objc func toggleChecklist() {
+        let ns = textView.string as NSString
+        let pr = ns.paragraphRange(for: textView.selectedRange())
+        var block = ns.substring(with: pr)
+        let trailingNL = block.hasSuffix("\n")
+        if trailingNL { block.removeLast() }
+        var lines = block.components(separatedBy: "\n")
+        let isBox: (String) -> Bool = { $0.hasPrefix("☐ ") || $0.hasPrefix("☑ ") }
+        if lines.allSatisfy(isBox) {
+            lines = lines.map { String($0.dropFirst(2)) }
+        } else {
+            lines = lines.map { isBox($0) ? $0 : "☐ " + $0 }
+        }
+        let new = lines.joined(separator: "\n") + (trailingNL ? "\n" : "")
+        let endCaret = pr.location + (new as NSString).length - (trailingNL ? 1 : 0)
+        replace(pr, with: new, caret: endCaret)
+        panel.makeFirstResponder(textView)
+    }
+
+    /// ⌥⌘T: inserta una tabla de 2 columnas debajo de la línea actual (nunca partiendo una línea o una tabla).
+    @objc func insertTable() {
+        let ns = textView.string as NSString
+        var (lr, line) = lineInfo()
+        // Si estamos dentro de una tabla, vamos al final de toda la tabla.
+        if NotesHTML.isTableLine(line) {
+            var end = NSMaxRange(lr)
+            while end < ns.length {
+                let next = ns.lineRange(for: NSRange(location: end + 1 > ns.length ? ns.length : end + 1, length: 0))
+                var t = ns.substring(with: next); if t.hasSuffix("\n") { t.removeLast() }
+                guard NotesHTML.isTableLine(t) else { break }
+                lr = NSRange(location: next.location, length: (t as NSString).length)
+                line = t
+                end = NSMaxRange(lr)
+            }
+        }
+        let rows = NotesHTML.formatTable([["Columna 1", "Columna 2"], ["", ""]]).joined(separator: "\n")
+        let insertAt: Int
+        let text: String
+        if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            insertAt = lr.location
+            text = rows + (NSMaxRange(lr) < ns.length ? "" : "\n")
+        } else {
+            insertAt = NSMaxRange(lr)
+            // Línea en blanco de separación si veníamos de otra tabla (si no, Notas las uniría).
+            text = (NotesHTML.isTableLine(line) ? "\n\n" : "\n") + rows
+        }
+        replace(NSRange(location: insertAt, length: 0), with: text)
+        let first = insertAt + (text as NSString).range(of: "Columna 1").location
+        textView.setSelectedRange(NSRange(location: first, length: 9))
+        panel.makeFirstResponder(textView)
+    }
+
+    func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
+        let (lr, line) = lineInfo()
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            if line.hasPrefix("☐ ") || line.hasPrefix("☑ ") {
+                if line.count <= 2 { replace(lr, with: "", caret: lr.location); return true }   // casilla vacía: fin de la lista
+                let at = tv.selectedRange()
+                replace(at, with: "\n☐ ", caret: at.location + 3)
+                return true
+            }
+            if NotesHTML.isTableLine(line) {
+                if NotesHTML.cells(of: line).allSatisfy(\.isEmpty) {        // fila vacía: fin de la tabla
+                    replace(lr, with: "", caret: lr.location)
+                    return true
+                }
+                let n = max(1, NotesHTML.cells(of: line).count)
+                let row = "|" + String(repeating: "   |", count: n)
+                let end = NSMaxRange(lr)
+                replace(NSRange(location: end, length: 0), with: "\n" + row, caret: end + 3)
+                return true
+            }
+        }
+        if sel == #selector(NSResponder.insertTab(_:)), NotesHTML.isTableLine(line) {
+            let ns = tv.string as NSString
+            var from = tv.selectedRange().location
+            var hops = 0
+            while hops < 2 {
+                let r = ns.range(of: "|", options: [], range: NSRange(location: from, length: ns.length - from))
+                guard r.location != NSNotFound else { return true }
+                let lineEnd = NSMaxRange(ns.lineRange(for: NSRange(location: r.location, length: 0)))
+                let pos = r.location + 1
+                let restOfLine = ns.substring(with: NSRange(location: pos, length: max(0, lineEnd - pos)))
+                if restOfLine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { from = pos; hops += 1; continue }
+                tv.setSelectedRange(NSRange(location: min(pos + 1, ns.length), length: 0))
+                return true
+            }
+            return true
+        }
+        return false
     }
 
     func setColor(_ key: String) { sticky.color = key; applyStyle(); persist() }
@@ -252,6 +396,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // MARK: Texto y sincronización
 
     func textDidChange(_ notification: Notification) {
+        decorate()
         sticky.text = textView.string
         persist()
         scheduleSync(immediately: false)
@@ -613,9 +758,11 @@ final class StickyToolbar: NSView {
     private let pinButton = RoundToolButton(symbol: "pin.fill", tip: "Delante de todo")
     private let color = RoundToolButton(symbol: "paintpalette", tip: "Color")
     private let font = RoundToolButton(symbol: "textformat", tip: "Tipografía")
+    private let check = RoundToolButton(symbol: "checklist", tip: "Lista con casillas (⇧⌘L)")
+    private let table = RoundToolButton(symbol: "tablecells", tip: "Insertar tabla (⌥⌘T)")
     private let sync = RoundToolButton(symbol: "checkmark.icloud", tip: "Sincronización")
     private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⌃⌥N)")
-    private var all: [RoundToolButton] { [close, pinButton, color, font, sync, add] }
+    private var all: [RoundToolButton] { [close, pinButton, color, font, check, table, sync, add] }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -624,6 +771,8 @@ final class StickyToolbar: NSView {
         add.onClick = { [weak self] _ in self?.controller?.newAction() }
         pinButton.onClick = { [weak self] _ in self?.controller?.toggleLayer() }
         sync.onClick = { [weak self] _ in self?.controller?.syncButtonAction() }
+        check.onClick = { [weak self] _ in self?.controller?.toggleChecklist() }
+        table.onClick = { [weak self] _ in self?.controller?.insertTable() }
         color.onClick = { [weak self] b in
             self?.controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
@@ -650,7 +799,7 @@ final class StickyToolbar: NSView {
         sync.toolTip = c.syncTooltip
     }
 
-    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
+    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa ☑ ▦ en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
     override func layout() {
         super.layout()
         let s: CGFloat = 20, gap: CGFloat = 6, m: CGFloat = 8
@@ -659,8 +808,10 @@ final class StickyToolbar: NSView {
         pinButton.frame = NSRect(x: m + s + gap, y: y, width: s, height: s)
         add.frame = NSRect(x: bounds.maxX - m - s, y: y, width: s, height: s)
         sync.frame = NSRect(x: bounds.maxX - m - 2 * s - gap, y: y, width: s, height: s)
-        color.frame = NSRect(x: bounds.midX - gap / 2 - s, y: y, width: s, height: s)
-        font.frame = NSRect(x: bounds.midX + gap / 2, y: y, width: s, height: s)
+        // Centro: 🎨 Aa ☑ ▦
+        let cw = 4 * s + 3 * gap
+        var x = bounds.midX - cw / 2
+        for b in [color, font, check, table] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
     }
 
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
@@ -692,6 +843,27 @@ final class ResizeGrip: NSView {
 
 final class PlaceholderTextView: NSTextView {
     var placeholder = "Escribe aquí…"
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Un clic sobre ☐/☑ al principio de línea la marca o desmarca.
+    override func mouseDown(with event: NSEvent) {
+        let ns = string as NSString
+        let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        for i in [idx, idx - 1] where i >= 0 && i < ns.length {
+            let c = ns.character(at: i)
+            if (c == 0x2610 || c == 0x2611) && (i == 0 || ns.character(at: i - 1) == 10) {
+                let r = NSRange(location: i, length: 1)
+                let rep = c == 0x2610 ? "☑" : "☐"
+                if shouldChangeText(in: r, replacementString: rep) {
+                    textStorage?.replaceCharacters(in: r, with: rep)
+                    didChangeText()
+                }
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, let font else { return }
