@@ -1,5 +1,12 @@
 # ADHESIVAS · historial de versiones
 
+## 1.3 · 29/11/2026 — Delante o detrás, estado de sincronización y Courier
+- Chincheta en cada nota: delante de todas las apps (como un post-it) o detrás de las apps, sobre el escritorio. En el menú de la app y en el del Dock: «Todas delante» / «Todas detrás».
+- Nube en cada nota con el estado: sin guardar en Notas, sincronizando, sincronizada (con hora) o error. Al pulsarla con la nota sincronizada, la abre en Notas. Su texto de ayuda dice dónde está: Notas › ICLOUD › ADHESIVAS.
+- Los menús muestran la última sincronización y la cuenta (ICLOUD).
+- Courier por defecto en las notas nuevas (también Courier New en la lista).
+- Barra simétrica de 6 botones: ✕ y chincheta | color y letra | nube y + (probado con captura).
+
 ## 1.2 · 29/11/2026 — Icono en el Dock
 - ADHESIVAS aparece en el Dock con su icono de post-it (probado: macOS la registra como app con Dock). Al pulsar el icono se crea una nota nueva; con clic derecho, menú con Nota nueva, Mostrar/Ocultar y Sincronizar.
 - Se mantiene el icono pequeño de la barra de menús (en tu barra, muy llena, macOS puede esconderlo).

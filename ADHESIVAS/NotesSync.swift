@@ -14,6 +14,8 @@ final class NotesSync {
     private let queue = DispatchQueue(label: "adhesivas.notes-sync")
     private(set) var lastError: String?
     private(set) var lastSync: Date?
+    /// Nombre de la cuenta de Notas donde vive la carpeta (p. ej. iCloud).
+    private(set) var accountName: String?
     var onError: ((String) -> Void)?
 
     private static let helpers = """
@@ -37,13 +39,15 @@ final class NotesSync {
           const texts = f.notes.plaintext();
           const out = [];
           for (let i = 0; i < ids.length; i++) out.push({id: ids[i], text: texts[i] || ''});
-          return JSON.stringify(out);
+          return JSON.stringify({account: N.defaultAccount().name(), notes: out});
         }
         """
         run(js, [Self.folderName]) { out in
+            struct Payload: Decodable { let account: String; let notes: [RemoteNote] }
             guard let out, let data = out.data(using: .utf8),
-                  let list = try? JSONDecoder().decode([RemoteNote].self, from: data) else { done(nil); return }
-            done(list)
+                  let p = try? JSONDecoder().decode(Payload.self, from: data) else { done(nil); return }
+            self.accountName = p.account
+            done(p.notes)
         }
     }
 
@@ -68,6 +72,19 @@ final class NotesSync {
         }
         """
         run(js, [noteID, Self.html(text)]) { done($0 != nil) }
+    }
+
+    /// Abre la nota en la app Notas.
+    func show(noteID: String) {
+        let js = """
+        function run(argv) {
+          const N = Application('Notes');
+          N.activate();
+          N.show(N.notes.byId(argv[0]));
+          return 'ok';
+        }
+        """
+        run(js, [noteID]) { _ in }
     }
 
     func delete(noteID: String) {

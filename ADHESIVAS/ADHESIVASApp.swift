@@ -59,11 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    @objc func allOnTop() { controllers.values.forEach { $0.setOnTop(true) } }
+    @objc func allBehind() { controllers.values.forEach { $0.setOnTop(false) } }
+
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m = NSMenu()
+        m.addItem(withTitle: "Todas delante de las apps", action: #selector(allOnTop), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Todas detrás de las apps", action: #selector(allBehind), keyEquivalent: "").target = self
+        m.addItem(.separator())
         m.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "").target = self
         m.addItem(withTitle: hidden ? "Mostrar notas" : "Ocultar notas", action: #selector(toggleAll), keyEquivalent: "").target = self
         m.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "").target = self
+        let st = m.addItem(withTitle: syncStatusLine(), action: nil, keyEquivalent: "")
+        st.isEnabled = false
         return m
     }
 
@@ -94,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         origin.x = min(max(origin.x, vf.minX + 4), vf.maxX - size.width - 4)
         origin.y = min(max(origin.y, vf.minY + 4), vf.maxY - size.height - 4)
         let s = Sticky(id: UUID(), noteID: noteID, text: text, color: d.color, fontName: d.fontName, fontSize: d.fontSize,
-                       frame: NSRect(origin: origin, size: size), lastSynced: noteID != nil ? text : nil)
+                       frame: NSRect(origin: origin, size: size), lastSynced: noteID != nil ? text : nil, onTop: d.onTop)
         StickyStore.shared.upsert(s)
         let c = open(s, focus: focus)
         if noteID == nil && !text.isEmpty { c.scheduleSync(immediately: true) }
@@ -155,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             known.insert(nid)
             if let r = byID[nid] {
                 c.receiveRemote(r.text)
+                c.markSyncedFromList()
             } else if c.sticky.lastSynced != nil && !c.syncInFlight {
                 // La nota se borró en Notas: retiramos la adhesiva (sin volver a borrar nada).
                 closeSticky(c.sticky.id, deleteInNotes: false)
@@ -163,6 +172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for r in remote where !known.contains(r.id) {
             newSticky(focus: false, text: StickyText.normalize(r.text), noteID: r.id)
         }
+    }
+
+    func syncStatusLine() -> String {
+        if let e = NotesSync.shared.lastError { return "⚠︎ " + e }
+        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName)"
+        guard let d = NotesSync.shared.lastSync else { return place }
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        return "✓ Sincronizado con \(place) · \(f.string(from: d))"
     }
 
     // MARK: Menús
@@ -178,6 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tg.keyEquivalentModifierMask = [.control, .option]
         tg.target = self
         appMenu.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Todas delante de las apps", action: #selector(allOnTop), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Todas detrás de las apps", action: #selector(allBehind), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Ocultar ADHESIVAS", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
@@ -232,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let e = NotesSync.shared.lastError { status = "⚠︎ " + e }
         else if let d = NotesSync.shared.lastSync {
             let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            status = "Sincronizado con la carpeta «\(NotesSync.folderName)» · \(f.string(from: d))"
+            status = "✓ Sincronizado con Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName) · \(f.string(from: d))"
         } else { status = "Carpeta de Notas: «\(NotesSync.folderName)»" }
         let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
         s.isEnabled = false

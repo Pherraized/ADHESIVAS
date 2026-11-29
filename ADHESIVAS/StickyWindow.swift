@@ -23,6 +23,10 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private let textView: PlaceholderTextView
     private let scroll: NSScrollView
 
+    enum SyncState { case local, syncing, synced, error }
+    private(set) var syncState: SyncState = .local { didSet { paper.toolbar.refresh() } }
+    private(set) var lastSyncDate: Date?
+
     private(set) var syncInFlight = false
     private var dirtyWhileInFlight = false
     private var pendingSync: DispatchWorkItem?
@@ -38,8 +42,6 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         super.init()
 
         panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
         panel.isOpaque = false
@@ -79,6 +81,61 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         paper.addSubview(scroll, positioned: .below, relativeTo: nil)
         layoutText()
         applyStyle()
+        applyLayer()
+        syncState = sticky.noteID == nil ? .local : .synced
+    }
+
+    // MARK: Delante / detrás
+
+    var isOnTop: Bool { sticky.onTop ?? true }
+
+    private static let behindLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+
+    private func applyLayer() {
+        if isOnTop {
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        } else {
+            panel.level = Self.behindLevel
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        }
+        paper.toolbar.refresh()
+    }
+
+    func setOnTop(_ on: Bool) {
+        sticky.onTop = on
+        applyLayer()
+        if on { panel.orderFrontRegardless() }
+        persist()
+    }
+
+    @objc func toggleLayer() { setOnTop(!isOnTop) }
+
+    /// Abre la nota en Notas, o sincroniza si todavía no existe allí.
+    @objc func syncButtonAction() {
+        if let nid = sticky.noteID, syncState == .synced { NotesSync.shared.show(noteID: nid) }
+        else { scheduleSync(immediately: true) }
+    }
+
+    var syncTooltip: String {
+        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName)"
+        switch syncState {
+        case .local: return "Aún no está en Notas (se guarda al escribir)"
+        case .syncing: return "Sincronizando con \(place)…"
+        case .error: return "No se pudo sincronizar: \(NotesSync.shared.lastError ?? "error") · pulsa para reintentar"
+        case .synced:
+            let f = DateFormatter(); f.dateFormat = "HH:mm"
+            let when = lastSyncDate.map { " · \(f.string(from: $0))" } ?? ""
+            return "Sincronizada en \(place)\(when) · pulsa para abrirla en Notas"
+        }
+    }
+
+    /// La lista de Notas ha llegado bien: esta nota está al día.
+    func markSyncedFromList() {
+        if sticky.noteID != nil && !syncInFlight && pendingSync == nil {
+            lastSyncDate = Date()
+            syncState = .synced
+        }
     }
 
     private static func onScreen(_ f: NSRect) -> NSRect {
@@ -168,7 +225,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
 
     func makeDefault() {
-        StickyStyle.setDefaults(color: sticky.color, fontName: sticky.fontName, fontSize: sticky.fontSize)
+        StickyStyle.setDefaults(color: sticky.color, fontName: sticky.fontName, fontSize: sticky.fontSize, onTop: isOnTop)
     }
 
     // MARK: Acciones
@@ -213,15 +270,18 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if let nid = sticky.noteID {
             if text == StickyText.normalize(sticky.lastSynced ?? "") { return }
             syncInFlight = true
+            syncState = .syncing
             NotesSync.shared.update(noteID: nid, text: text) { [weak self] ok in
                 guard let self else { return }
                 self.syncInFlight = false
-                if ok { self.sticky.lastSynced = text; self.persist() }
+                if ok { self.sticky.lastSynced = text; self.persist(); self.lastSyncDate = Date(); self.syncState = .synced }
+                else { self.syncState = .error }
                 self.afterSync()
             }
         } else {
             guard !text.isEmpty else { return }
             syncInFlight = true
+            syncState = .syncing
             NotesSync.shared.create(text: text) { [weak self] id in
                 guard let self else { return }
                 self.syncInFlight = false
@@ -229,7 +289,9 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                     self.sticky.noteID = id
                     self.sticky.lastSynced = text
                     self.persist()
-                }
+                    self.lastSyncDate = Date()
+                    self.syncState = .synced
+                } else { self.syncState = .error }
                 self.afterSync()
             }
         }
@@ -498,7 +560,7 @@ final class PaperView: NSView {
 
 /// Botón redondo dibujado a mano: el símbolo siempre centrado y con sus proporciones reales.
 final class RoundToolButton: NSView {
-    let symbol: String
+    var symbol: String { didSet { needsDisplay = true } }
     var tint: NSColor = .black { didSet { needsDisplay = true } }
     var onClick: ((RoundToolButton) -> Void)?
     private var hovering = false { didSet { needsDisplay = true } }
@@ -546,17 +608,22 @@ final class RoundToolButton: NSView {
 }
 
 final class StickyToolbar: NSView {
-    weak var controller: StickyController?
+    weak var controller: StickyController? { didSet { refresh() } }
     private let close = RoundToolButton(symbol: "xmark", tip: "Eliminar nota")
+    private let pinButton = RoundToolButton(symbol: "pin.fill", tip: "Delante de todo")
     private let color = RoundToolButton(symbol: "paintpalette", tip: "Color")
     private let font = RoundToolButton(symbol: "textformat", tip: "Tipografía")
+    private let sync = RoundToolButton(symbol: "checkmark.icloud", tip: "Sincronización")
     private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⌃⌥N)")
+    private var all: [RoundToolButton] { [close, pinButton, color, font, sync, add] }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        [close, color, font, add].forEach(addSubview)
+        all.forEach(addSubview)
         close.onClick = { [weak self] _ in self?.controller?.deleteAction() }
         add.onClick = { [weak self] _ in self?.controller?.newAction() }
+        pinButton.onClick = { [weak self] _ in self?.controller?.toggleLayer() }
+        sync.onClick = { [weak self] _ in self?.controller?.syncButtonAction() }
         color.onClick = { [weak self] b in
             self?.controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
@@ -566,15 +633,32 @@ final class StickyToolbar: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func tint(_ c: NSColor) { [close, color, font, add].forEach { $0.tint = c } }
+    func tint(_ c: NSColor) { all.forEach { $0.tint = c } }
 
-    /// ✕ a la izquierda, ＋ a la derecha y color/letra centrados: todo del mismo tamaño y a la misma distancia.
+    /// Iconos que dependen del estado: chincheta (delante/detrás) y nube (sincronización).
+    func refresh() {
+        guard let c = controller else { return }
+        pinButton.symbol = c.isOnTop ? "pin.fill" : "pin.slash"
+        pinButton.toolTip = c.isOnTop ? "Delante de todas las apps · pulsa para ponerla detrás"
+                                  : "Detrás de las apps · pulsa para ponerla delante"
+        switch c.syncState {
+        case .local: sync.symbol = "icloud.slash"
+        case .syncing: sync.symbol = "arrow.triangle.2.circlepath.icloud"
+        case .synced: sync.symbol = "checkmark.icloud"
+        case .error: sync.symbol = "exclamationmark.icloud"
+        }
+        sync.toolTip = c.syncTooltip
+    }
+
+    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
     override func layout() {
         super.layout()
         let s: CGFloat = 20, gap: CGFloat = 6, m: CGFloat = 8
         let y = (bounds.height - s) / 2
         close.frame = NSRect(x: m, y: y, width: s, height: s)
+        pinButton.frame = NSRect(x: m + s + gap, y: y, width: s, height: s)
         add.frame = NSRect(x: bounds.maxX - m - s, y: y, width: s, height: s)
+        sync.frame = NSRect(x: bounds.maxX - m - 2 * s - gap, y: y, width: s, height: s)
         color.frame = NSRect(x: bounds.midX - gap / 2 - s, y: y, width: s, height: s)
         font.frame = NSRect(x: bounds.midX + gap / 2, y: y, width: s, height: s)
     }

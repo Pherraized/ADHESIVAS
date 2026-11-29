@@ -10,6 +10,8 @@ struct Sticky: Codable {
     var frame: NSRect
     /// Último texto que coincidía con Notas (para saber quién ha cambiado qué).
     var lastSynced: String?
+    /// true: delante de todas las ventanas (post-it). false: detrás de las apps, sobre el escritorio.
+    var onTop: Bool?
 }
 
 enum StickyText {
@@ -97,6 +99,8 @@ struct PaperColor {
 
 enum StickyStyle {
     static let fonts: [(name: String, title: String)] = [
+        ("Courier", "Courier (máquina de escribir)"),
+        ("CourierNewPSMT", "Courier New"),
         ("Marker Felt", "Marker Felt (rotulador)"),
         ("Noteworthy-Light", "Noteworthy (a mano)"),
         ("ChalkboardSE-Regular", "Chalkboard (tiza)"),
@@ -116,18 +120,25 @@ enum StickyStyle {
         return NSFont(name: name, size: size) ?? .systemFont(ofSize: size)
     }
 
-    static var defaults: (color: String, fontName: String, fontSize: CGFloat) {
+    static var defaults: (color: String, fontName: String, fontSize: CGFloat, onTop: Bool) {
         let u = UserDefaults.standard
+        if !u.bool(forKey: "defaultsV12") {          // 1.3: Courier por defecto
+            u.set(true, forKey: "defaultsV12")
+            u.set("Courier", forKey: "defaultFont")
+            u.set(16.0, forKey: "defaultFontSize")
+        }
         let size = u.double(forKey: "defaultFontSize")
         return (u.string(forKey: "defaultColor") ?? "amarillo",
-                u.string(forKey: "defaultFont") ?? "Noteworthy-Light",
-                size > 0 ? CGFloat(size) : 17)
+                u.string(forKey: "defaultFont") ?? "Courier",
+                size > 0 ? CGFloat(size) : 16,
+                u.object(forKey: "defaultOnTop") as? Bool ?? true)
     }
 
-    static func setDefaults(color: String, fontName: String, fontSize: CGFloat) {
+    static func setDefaults(color: String, fontName: String, fontSize: CGFloat, onTop: Bool) {
         let u = UserDefaults.standard
         u.set(color, forKey: "defaultColor")
         u.set(fontName, forKey: "defaultFont")
         u.set(Double(fontSize), forKey: "defaultFontSize")
+        u.set(onTop, forKey: "defaultOnTop")
     }
 }
