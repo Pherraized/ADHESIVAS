@@ -1,5 +1,10 @@
 # ADHESIVAS · historial de versiones
 
+## 1.2 · 29/11/2026 — Icono en el Dock
+- ADHESIVAS aparece en el Dock con su icono de post-it (probado: macOS la registra como app con Dock). Al pulsar el icono se crea una nota nueva; con clic derecho, menú con Nota nueva, Mostrar/Ocultar y Sincronizar.
+- Se mantiene el icono pequeño de la barra de menús (en tu barra, muy llena, macOS puede esconderlo).
+- Menú de la app arriba: Acerca de, Nota nueva (⌘N), Mostrar u ocultar (⌃⌥S), Sincronizar, Ocultar y Salir.
+
 ## 1.1 · 29/11/2026 — Nota nueva visible, barra rediseñada y siempre abierta
 - La nota nueva aparece junto al puntero del ratón, con un fundido, la barra visible y el texto «Escribe aquí…» para saber que puedes escribir al momento (probado: ⌃⌥N crea la nota y lo que tecleas entra en ella).
 - Barra superior nueva: cuatro botones redondos del mismo tamaño con iconos centrados y sin deformar; ✕ a la izquierda, ＋ a la derecha y color y letra en el centro (probado con captura).

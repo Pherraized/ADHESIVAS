@@ -13,7 +13,7 @@ enum ADHESIVASMain {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) { app.run() }
     }
 }
@@ -52,6 +52,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Pulsar el icono del Dock crea una nota nueva.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        newSticky(focus: true)
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "").target = self
+        m.addItem(withTitle: hidden ? "Mostrar notas" : "Ocultar notas", action: #selector(toggleAll), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "").target = self
+        return m
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         controllers.values.forEach { $0.flush() }
@@ -157,6 +171,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Acerca de ADHESIVAS", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n").target = self
+        let tg = appMenu.addItem(withTitle: "Mostrar u ocultar notas", action: #selector(toggleAll), keyEquivalent: "s")
+        tg.keyEquivalentModifierMask = [.control, .option]
+        tg.target = self
+        appMenu.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Ocultar ADHESIVAS", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Salir de ADHESIVAS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
@@ -172,7 +196,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n")
         edit.addItem(withTitle: "Cerrar nota", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         edit.addItem(withTitle: "Letra más grande", action: #selector(StickyController.biggerFont), keyEquivalent: "+")
         edit.addItem(withTitle: "Letra más pequeña", action: #selector(StickyController.smallerFont), keyEquivalent: "-")
