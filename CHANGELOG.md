@@ -3,6 +3,7 @@
 ## 1.6 · 29/11/2026 — Más solidez (pendiente de probar en el Mac)
 Revisión de todo el código. Nada de esto está probado todavía: se ha escrito en la nube, que no compila apps de Mac.
 - Clic en ☐/☑ más fiable: ahora solo marca si pinchas sobre la casilla (antes también acertaba en el espacio de después y en el margen), un doble clic ya no la marca y desmarca a la vez, ⇧ o ⌘ + clic seleccionan texto como siempre, y ⌘Z deshace solo la casilla. Preparado para el motor de texto nuevo de macOS (TextKit 2).
+- Si cambias a la vez una adhesiva y la misma nota en Notas (por ejemplo en el iPhone), sigue ganando la adhesiva, pero lo que había en Notas ya no se pierde: se guarda en una nota nueva «COPIA DE NOTAS (conflicto fecha hora)» en la misma carpeta.
 - Una nota ya no desaparece por un fallo puntual al leer Notas: tiene que faltar en dos lecturas seguidas (unos 40 s). Tampoco se cierra si estabas escribiendo en ella en ese momento.
 - Los cambios que no llegaron a Notas (por un error, o porque la app se cerró antes de sincronizar) se vuelven a enviar solos en la siguiente sincronización. Antes se quedaban solo en el Mac hasta que volvías a escribir en la nota.
 - Si eliminas una adhesiva justo mientras se está guardando en Notas, ya no reaparece: la nota se borra en Notas en cuanto termina de crearse.

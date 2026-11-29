@@ -34,6 +34,8 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var missedInNotes = 0
     /// La has eliminado mientras se creaba en Notas: en cuanto Notas devuelva su id, se borra allí.
     var discardWhenCreated = false
+    /// Último texto de Notas del que ya se guardó copia por conflicto (para no repetirla en cada lectura).
+    private var lastConflictCopy: String?
 
     /// Hay cambios escritos que aún no han salido hacia Notas (se está esperando a que dejes de teclear).
     var hasPendingEdits: Bool { pendingSync != nil }
@@ -545,8 +547,22 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             sticky.lastSynced = r
             persist()
         } else {
+            // Conflicto: cambiaron a la vez la adhesiva y Notas. Gana la adhesiva (regla 3),
+            // pero lo que había en Notas se guarda antes en una nota aparte, en la misma carpeta.
+            saveConflictCopy(r, last: last)
             scheduleSync(immediately: true)
         }
+    }
+
+    private func saveConflictCopy(_ remote: String, last: String) {
+        // No es un cambio real si Notas solo ha reformateado lo último que le enviamos (espacios, líneas en blanco).
+        let reformatted = StickyText.normalize(NotesHTML.toText(NotesHTML.fromText(last)))
+        guard remote != reformatted, remote != lastConflictCopy, !remote.isEmpty else { return }
+        lastConflictCopy = remote
+        let f = DateFormatter()
+        f.dateFormat = "dd/MM/yyyy HH:mm"
+        let text = "COPIA DE NOTAS (conflicto \(f.string(from: Date())))\n\(remote)"
+        NotesSync.shared.create(text: text, folderID: sticky.folderID ?? targetFolderID) { _ in }
     }
 
     func persist() {

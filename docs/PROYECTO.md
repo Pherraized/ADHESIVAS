@@ -16,7 +16,7 @@ Notas adhesivas rápidas en el Mac, con aspecto de post-it real y siempre a mano
 ## Pendientes / ideas
 - 1.6 (rama `claude/project-thread-lex0ta`): compilar, instalar y probar en el Mac; lista en `docs/20261129 revision 1.5.md`.
 - Que Pablo pruebe el clic en ☐/☑ (reescrito en 1.6, no verificado con ratón real).
-- Decidir: qué hacer con lo escrito en el iPhone cuando gana la adhesiva (regla 3) y con cambios sin subir de una nota borrada en Notas (regla 2).
+- Regla 3: en conflicto se guarda «COPIA DE NOTAS (conflicto …)»; regla 2 se queda como está (decisión de Pablo, 29/11/2026).
 - Sincronizar el estilo (color, letra y posición) entre Macs: ahora solo es local.
 - Firma Developer ID y notarización si se comparte con el equipo.
 - App de iPhone propia (hoy se ven en Notas).
