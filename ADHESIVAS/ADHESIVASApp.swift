@@ -28,6 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let defaultFolderMenu = NSMenu(title: "Carpeta para notas nuevas")
     private var hidden = false
     private var cascade = 0
+    /// Hay una lectura de Notas en marcha: no se encola otra (si Notas va lento, se apilarían cada 20 s).
+    private var listing = false
+    /// Notas que has eliminado desde una adhesiva en esta sesión: si una lectura ya en marcha
+    /// todavía las trae, no se vuelven a abrir como adhesivas nuevas.
+    private var deletedNoteIDs = Set<String>()
+    /// Atajos que macOS no ha dejado registrar (los usa otra app).
+    private var hotKeyProblems: [String] = []
+    private var termSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -36,8 +44,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         HotKeys.shared.install()
         // ⌃⌥N nueva nota · ⌃⌥S mostrar/ocultar todas
-        HotKeys.shared.register(keyCode: 45, modifiers: HotKeys.controlOption, id: 1) { [weak self] in self?.newSticky(focus: true) }
-        HotKeys.shared.register(keyCode: 1, modifiers: HotKeys.controlOption, id: 2) { [weak self] in self?.toggleAll() }
+        if !HotKeys.shared.register(keyCode: 45, modifiers: HotKeys.controlOption, id: 1, action: { [weak self] in self?.newSticky(focus: true) }) {
+            hotKeyProblems.append("⌃⌥N")
+        }
+        if !HotKeys.shared.register(keyCode: 1, modifiers: HotKeys.controlOption, id: 2, action: { [weak self] in self?.toggleAll() }) {
+            hotKeyProblems.append("⌃⌥S")
+        }
+
+        // launchd cierra el agente con SIGTERM (al cerrar sesión o al desactivar el arranque):
+        // así se cierra como con «Salir», guardando antes lo pendiente.
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler { NSApp.terminate(nil) }
+        term.resume()
+        termSource = term
 
         StickyStore.shared.load()
         for s in StickyStore.shared.stickies { open(s, focus: false) }
@@ -88,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @discardableResult
     func newSticky(focus: Bool, text: String = "", noteID: String? = nil) -> StickyController {
-        if hidden { showAll() }
+        // Solo una nota que creas tú muestra las ocultas; una que llega de Notas no.
+        if hidden && focus { showAll() }
         let d = StickyStyle.defaults
         let size = NSSize(width: 260, height: 240)
         let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main
@@ -117,16 +138,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func open(_ s: Sticky, focus: Bool) -> StickyController {
         let c = StickyController(sticky: s)
         controllers[s.id] = c
-        c.show(focus: focus)
+        if !hidden { c.show(focus: focus) }      // si están ocultas, aparecerá con «Mostrar notas»
         return c
     }
 
     func closeSticky(_ id: UUID, deleteInNotes: Bool) {
         guard let c = controllers[id] else { return }
-        if deleteInNotes, let nid = c.sticky.noteID { NotesSync.shared.delete(noteID: nid) }
+        if deleteInNotes {
+            if let nid = c.sticky.noteID { discardNote(nid) }
+            else { c.discardWhenCreated = true }      // si se está creando en Notas ahora mismo, se borra al terminar
+        }
         c.close()
         controllers[id] = nil
         StickyStore.shared.remove(id)
+    }
+
+    /// Elimina en Notas una nota que has eliminado aquí y evita que vuelva a aparecer.
+    func discardNote(_ noteID: String) {
+        deletedNoteIDs.insert(noteID)
+        NotesSync.shared.delete(noteID: noteID)
     }
 
     @objc func newStickyAction() { newSticky(focus: true) }
@@ -148,10 +178,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Sincronización con Notas
 
     @objc func syncNow() {
-        // Primero subimos lo que no tenga nota todavía; después leemos Notas.
-        for c in controllers.values where c.sticky.noteID == nil && !c.sticky.text.isEmpty { c.scheduleSync(immediately: true) }
+        // Primero subimos lo pendiente: notas que aún no están en Notas y cambios que no llegaron
+        // (un error, o la app cerrada antes de sincronizar). Después leemos Notas.
+        for c in controllers.values where c.needsPush { c.scheduleSync(immediately: true) }
+        guard !listing else { return }
+        listing = true
         let tracked = controllers.values.compactMap { $0.sticky.noteID }
         NotesSync.shared.list(tracked: tracked) { [weak self] remote in
+            self?.listing = false
             guard let self, let remote else { self?.refreshStatusMenu(); return }
             self.apply(remote: remote)
             self.refreshStatusMenu()
@@ -167,15 +201,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let nid = c.sticky.noteID else { continue }
             known.insert(nid)
             if let r = byID[nid] {
+                c.missedInNotes = 0
                 c.receiveRemote(r.text)
                 c.updateFolder(id: r.folderID, name: r.folder)
                 c.markSyncedFromList()
-            } else if c.sticky.lastSynced != nil && !c.syncInFlight {
+            } else if c.sticky.lastSynced != nil && !c.syncInFlight && !c.hasPendingEdits {
                 // La nota se borró en Notas: retiramos la adhesiva (sin volver a borrar nada).
-                closeSticky(c.sticky.id, deleteInNotes: false)
+                // Hace falta que falte dos lecturas seguidas: un fallo puntual al leer una nota
+                // no debe cerrar la adhesiva ni borrarla de notas.json.
+                c.missedInNotes += 1
+                if c.missedInNotes >= 2 { closeSticky(c.sticky.id, deleteInNotes: false) }
             }
         }
-        for r in remote where !known.contains(r.id) {
+        for r in remote where !known.contains(r.id) && !deletedNoteIDs.contains(r.id) {
             newSticky(focus: false, text: StickyText.normalize(r.text), noteID: r.id)
         }
     }
@@ -226,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Cerrar nota", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        edit.addItem(withTitle: "Eliminar nota", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         editItem.submenu = edit
         main.addItem(editItem)
 
@@ -293,6 +331,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else { status = "Carpeta de Notas: «\(NotesSync.folderName)»" }
         let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
         s.isEnabled = false
+        if !hotKeyProblems.isEmpty {
+            let hk = menu.addItem(withTitle: "⚠︎ No funciona \(hotKeyProblems.joined(separator: " ni ")): lo usa otra app", action: nil, keyEquivalent: "")
+            hk.isEnabled = false
+        }
         menu.addItem(.separator())
         let login = menu.addItem(withTitle: "Arrancar con el Mac y mantener siempre abierta", action: #selector(toggleLogin), keyEquivalent: "")
         login.state = LaunchAgent.isEnabled ? .on : .off
@@ -312,6 +354,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleLogin() {
+        // Al desactivarlo, launchd puede cerrar esta copia al momento: guardamos antes.
+        controllers.values.forEach { $0.flush() }
+        StickyStore.shared.saveNow()
         LaunchAgent.setEnabled(!LaunchAgent.isEnabled)
         refreshStatusMenu()
     }

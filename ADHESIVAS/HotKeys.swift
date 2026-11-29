@@ -24,11 +24,14 @@ final class HotKeys {
         }, 1, &spec, nil, nil)
     }
 
-    func register(keyCode: UInt32, modifiers: UInt32, id: UInt32, action: @escaping () -> Void) {
+    /// Devuelve false si macOS no deja registrar el atajo (normalmente porque ya lo usa otra app).
+    @discardableResult
+    func register(keyCode: UInt32, modifiers: UInt32, id: UInt32, action: @escaping () -> Void) -> Bool {
         handlers[id] = action
         var ref: EventHotKeyRef?
         let hid = EventHotKeyID(signature: OSType(0x4144_4856), id: id) // 'ADHV'
-        RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref)
+        let status = RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref)
         refs.append(ref)
+        return status == noErr
     }
 }

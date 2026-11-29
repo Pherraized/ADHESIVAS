@@ -43,9 +43,20 @@ final class StickyStore {
     }
 
     func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let list = try? JSONDecoder().decode([Sticky].self, from: data) else { return }
-        stickies = list
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+        do {
+            stickies = try JSONDecoder().decode([Sticky].self, from: data)
+        } catch {
+            // Si no se puede leer, no lo machacamos en el siguiente guardado: se aparta una copia
+            // («AAAAMMDD notas dañado HHmmss.json») para poder recuperar las notas a mano.
+            let f = DateFormatter()
+            f.dateFormat = "yyyyMMdd"
+            let day = f.string(from: Date())
+            f.dateFormat = "HHmmss"
+            let backup = fileURL.deletingLastPathComponent()
+                .appendingPathComponent("\(day) notas dañado \(f.string(from: Date())).json")
+            try? FileManager.default.copyItem(at: fileURL, to: backup)
+        }
     }
 
     func upsert(_ s: Sticky) {

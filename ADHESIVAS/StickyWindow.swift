@@ -30,6 +30,21 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private(set) var syncInFlight = false
     private var dirtyWhileInFlight = false
     private var pendingSync: DispatchWorkItem?
+    /// Lecturas seguidas de Notas en las que esta nota no ha aparecido.
+    var missedInNotes = 0
+    /// La has eliminado mientras se creaba en Notas: en cuanto Notas devuelva su id, se borra allí.
+    var discardWhenCreated = false
+
+    /// Hay cambios escritos que aún no han salido hacia Notas (se está esperando a que dejes de teclear).
+    var hasPendingEdits: Bool { pendingSync != nil }
+
+    /// Hay algo que subir a Notas y no hay nada en marcha: una nota nueva con texto, o un cambio que no llegó.
+    var needsPush: Bool {
+        guard !syncInFlight, pendingSync == nil else { return false }
+        let t = StickyText.normalize(sticky.text)
+        if sticky.noteID == nil { return !t.isEmpty }
+        return t != StickyText.normalize(sticky.lastSynced ?? "")
+    }
 
     init(sticky: Sticky) {
         self.sticky = sticky
@@ -76,6 +91,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 2, height: 2)
         textView.delegate = self
+        textView.setAccessibilityLabel("Nota adhesiva")
         textView.string = sticky.text
         scroll.documentView = textView
         paper.addSubview(scroll, positioned: .below, relativeTo: nil)
@@ -487,9 +503,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             syncInFlight = true
             syncState = .syncing
             let folder = targetFolderID
-            NotesSync.shared.create(text: text, folderID: folder) { [weak self] id in
-                guard let self else { return }
+            // Referencia fuerte a propósito: si cierras la adhesiva mientras se crea, hay que saber su id para borrarla.
+            NotesSync.shared.create(text: text, folderID: folder) { [self] id in
                 self.syncInFlight = false
+                if self.discardWhenCreated {
+                    if let id, !id.isEmpty { AppDelegate.shared?.discardNote(id) }
+                    return
+                }
                 if let id, !id.isEmpty {
                     self.sticky.noteID = id
                     self.sticky.lastSynced = text
@@ -511,11 +531,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     func receiveRemote(_ remoteText: String) {
         let r = StickyText.normalize(remoteText)
         let last = StickyText.normalize(sticky.lastSynced ?? "")
-        guard r != last, !syncInFlight, pendingSync == nil else { return }
+        guard r != last, !syncInFlight, pendingSync == nil, !textView.hasMarkedText() else { return }
         let local = StickyText.normalize(textView.string)
         if local == last || local == r {
             let sel = textView.selectedRange()
             textView.string = r
+            // Deshacer guardaba posiciones del texto anterior: tras cambiarlo desde Notas, ⌘Z podría fallar.
+            textView.undoManager?.removeAllActions()
             applyStyle()
             let len = (r as NSString).length
             textView.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
@@ -776,10 +798,16 @@ final class RoundToolButton: NSView {
         self.symbol = symbol
         super.init(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
         toolTip = tip
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(tip)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// La etiqueta de VoiceOver sigue al texto de ayuda (chincheta y nube cambian según el estado).
+    override var toolTip: String? { didSet { setAccessibilityLabel(toolTip) } }
+    /// Que VoiceOver (y Control por voz) puedan pulsarlo.
+    override func accessibilityPerformPress() -> Bool { onClick?(self); return true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -910,23 +938,70 @@ final class PlaceholderTextView: NSTextView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// Un clic sobre ☐/☑ al principio de línea la marca o desmarca.
+    /// Se comprueba el rectángulo real de la casilla, no el índice de inserción: este también acertaba
+    /// en el espacio de después, en el margen y bajo la última línea, y con doble clic la marcaba y desmarcaba.
+    /// Funciona con TextKit 2 (lo normal en macOS 26) y con TextKit 1 si la vista vuelve a él.
     override func mouseDown(with event: NSEvent) {
-        let ns = string as NSString
-        let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        for i in [idx, idx - 1] where i >= 0 && i < ns.length {
-            let c = ns.character(at: i)
-            if (c == 0x2610 || c == 0x2611) && (i == 0 || ns.character(at: i - 1) == 10) {
-                let r = NSRange(location: i, length: 1)
-                let rep = c == 0x2610 ? "☑" : "☐"
-                if shouldChangeText(in: r, replacementString: rep) {
-                    textStorage?.replaceCharacters(in: r, with: rep)
-                    didChangeText()
-                }
-                return
-            }
+        let p = convert(event.locationInWindow, from: nil)
+        let plain = event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+        if plain, let i = checkboxIndex(at: p) {
+            if event.clickCount == 1 { toggleCheckbox(at: i) }
+            return      // el segundo clic de un doble clic no desmarca ni selecciona
         }
         super.mouseDown(with: event)
     }
+
+    /// Posición de la casilla bajo el punto (coordenadas de la vista), si la hay.
+    private func checkboxIndex(at p: NSPoint) -> Int? {
+        let ns = string as NSString
+        guard ns.length > 0 else { return nil }
+        let lineStart: Int
+        if let tlm = textLayoutManager {
+            let o = textContainerOrigin
+            guard let frag = tlm.textLayoutFragment(for: CGPoint(x: p.x - o.x, y: p.y - o.y)) else { return nil }
+            lineStart = tlm.offset(from: tlm.documentRange.location, to: frag.rangeInElement.location)
+        } else {
+            let idx = min(characterIndexForInsertion(at: p), ns.length - 1)
+            lineStart = ns.lineRange(for: NSRange(location: max(0, idx), length: 0)).location
+        }
+        guard lineStart >= 0, lineStart < ns.length else { return nil }
+        let c = ns.character(at: lineStart)
+        guard c == 0x2610 || c == 0x2611, let box = rectOfCharacter(at: lineStart) else { return nil }
+        // Algo más de margen que el dibujo, para no tener que afinar con el ratón.
+        return box.insetBy(dx: -4, dy: -2).contains(p) ? lineStart : nil
+    }
+
+    /// Rectángulo de un carácter en coordenadas de la vista.
+    private func rectOfCharacter(at i: Int) -> NSRect? {
+        let o = textContainerOrigin
+        if let tlm = textLayoutManager {
+            guard let start = tlm.location(tlm.documentRange.location, offsetBy: i),
+                  let end = tlm.location(start, offsetBy: 1),
+                  let range = NSTextRange(location: start, end: end) else { return nil }
+            var rect: NSRect?
+            tlm.enumerateTextSegments(in: range, type: .standard, options: []) { _, frame, _, _ in
+                rect = frame
+                return false
+            }
+            return rect?.offsetBy(dx: o.x, dy: o.y)
+        }
+        // Solo se llega aquí si la vista ya usa TextKit 1 (tocar layoutManager en TextKit 2 lo desactivaría).
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let g = lm.glyphRange(forCharacterRange: NSRange(location: i, length: 1), actualCharacterRange: nil)
+        return lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: o.x, dy: o.y)
+    }
+
+    private func toggleCheckbox(at i: Int) {
+        let marking = (string as NSString).character(at: i) == 0x2610
+        let r = NSRange(location: i, length: 1)
+        let rep = marking ? "☑" : "☐"
+        breakUndoCoalescing()       // que ⌘Z deshaga solo la casilla, no también lo último que escribiste
+        guard shouldChangeText(in: r, replacementString: rep) else { return }
+        textStorage?.replaceCharacters(in: r, with: rep)
+        didChangeText()
+        undoManager?.setActionName(marking ? "Marcar casilla" : "Desmarcar casilla")
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, let font else { return }

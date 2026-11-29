@@ -1,5 +1,21 @@
 # ADHESIVAS · historial de versiones
 
+## 1.6 · 29/11/2026 — Más solidez (pendiente de probar en el Mac)
+Revisión de todo el código. Nada de esto está probado todavía: se ha escrito en la nube, que no compila apps de Mac.
+- Clic en ☐/☑ más fiable: ahora solo marca si pinchas sobre la casilla (antes también acertaba en el espacio de después y en el margen), un doble clic ya no la marca y desmarca a la vez, ⇧ o ⌘ + clic seleccionan texto como siempre, y ⌘Z deshace solo la casilla. Preparado para el motor de texto nuevo de macOS (TextKit 2).
+- Una nota ya no desaparece por un fallo puntual al leer Notas: tiene que faltar en dos lecturas seguidas (unos 40 s). Tampoco se cierra si estabas escribiendo en ella en ese momento.
+- Los cambios que no llegaron a Notas (por un error, o porque la app se cerró antes de sincronizar) se vuelven a enviar solos en la siguiente sincronización. Antes se quedaban solo en el Mac hasta que volvías a escribir en la nota.
+- Si eliminas una adhesiva justo mientras se está guardando en Notas, ya no reaparece: la nota se borra en Notas en cuanto termina de crearse.
+- Una adhesiva eliminada ya no vuelve a aparecer unos segundos después si coincidía con una sincronización en marcha.
+- Si Notas se queda colgada, la sincronización ya no se bloquea para siempre: se corta a los 90 s, avisa «Notas no responde» y lo reintenta. Tampoco se acumulan lecturas si Notas va lenta.
+- Si notas.json se estropea, se aparta una copia («AAAAMMDD notas dañado HHmmss.json», en la misma carpeta) en vez de perderlo al guardar.
+- Con las notas ocultas (⌃⌥S), una nota nueva que llega de Notas ya no hace aparecer todas.
+- Al cerrar sesión o desactivar «Arrancar con el Mac», la app se cierra como con «Salir», guardando lo pendiente.
+- ⌘Z ya no falla después de que una nota cambie desde Notas.
+- Si otra app ya usa ⌃⌥N o ⌃⌥S, el menú de la barra lo avisa (antes no funcionaba sin decir nada).
+- VoiceOver puede pulsar los botones de la barra de cada nota, y lee su estado (chincheta, nube).
+- En el menú Edición, «Cerrar nota» (⌘W) pasa a llamarse «Eliminar nota», que es lo que hace.
+
 ## 1.5 · 29/11/2026 — Carpetas y subcarpetas de Notas
 - Cada nota se puede guardar en cualquier carpeta o subcarpeta de Notas: menú de la nube › «Guardar en», con el árbol de carpetas. Si la nota ya existe, se mueve allí.
 - «Carpeta de Notas para notas nuevas» en el menú ADHESIVAS, y «Usar esta carpeta para notas nuevas» en cada nota.

@@ -182,6 +182,10 @@ final class NotesSync {
 
     // MARK: Interno
 
+    /// Si Notas se cuelga, osascript no vuelve nunca y la cola en serie se queda bloqueada para siempre.
+    /// Margen amplio para no cortar el aviso de permiso de Automatización la primera vez.
+    private static let timeout: TimeInterval = 90
+
     private func run(_ script: String, _ args: [String], _ done: @escaping (String?) -> Void) {
         queue.async { [weak self] in
             let p = Process()
@@ -194,10 +198,15 @@ final class NotesSync {
             var errorText: String?
             do {
                 try p.run()
+                let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + Self.timeout, execute: watchdog)
                 let o = out.fileHandleForReading.readDataToEndOfFile()
                 let e = err.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                if p.terminationStatus == 0 {
+                watchdog.cancel()
+                if p.terminationReason == .uncaughtSignal {
+                    errorText = "Notas no responde (se reintentará)"
+                } else if p.terminationStatus == 0 {
                     result = String(data: o, encoding: .utf8)
                 } else {
                     let msg = String(data: e, encoding: .utf8) ?? ""
