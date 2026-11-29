@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controllers: [UUID: StickyController] = [:]
     private var statusItem: NSStatusItem!
     private var syncTimer: Timer?
+    private var folderTimer: Timer?
+    private let defaultFolderMenu = NSMenu(title: "Carpeta para notas nuevas")
     private var hidden = false
     private var cascade = 0
 
@@ -47,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LaunchAgent.ensureOnFirstRun()
 
         NotesSync.shared.onError = { [weak self] _ in self?.refreshStatusMenu() }
+        NotesSync.shared.refreshFolders()
+        folderTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in NotesSync.shared.refreshFolders() }
         syncNow()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.syncNow() }
     }
@@ -146,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func syncNow() {
         // Primero subimos lo que no tenga nota todavía; después leemos Notas.
         for c in controllers.values where c.sticky.noteID == nil && !c.sticky.text.isEmpty { c.scheduleSync(immediately: true) }
-        NotesSync.shared.list { [weak self] remote in
+        let tracked = controllers.values.compactMap { $0.sticky.noteID }
+        NotesSync.shared.list(tracked: tracked) { [weak self] remote in
             guard let self, let remote else { self?.refreshStatusMenu(); return }
             self.apply(remote: remote)
             self.refreshStatusMenu()
@@ -163,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             known.insert(nid)
             if let r = byID[nid] {
                 c.receiveRemote(r.text)
+                c.updateFolder(id: r.folderID, name: r.folder)
                 c.markSyncedFromList()
             } else if c.sticky.lastSynced != nil && !c.syncInFlight {
                 // La nota se borró en Notas: retiramos la adhesiva (sin volver a borrar nada).
@@ -176,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func syncStatusLine() -> String {
         if let e = NotesSync.shared.lastError { return "⚠︎ " + e }
-        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName)"
+        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") · notas nuevas en \(defaultFolderPath)"
         guard let d = NotesSync.shared.lastSync else { return place }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         return "✓ Sincronizado con \(place) · \(f.string(from: d))"
@@ -195,6 +201,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tg.keyEquivalentModifierMask = [.control, .option]
         tg.target = self
         appMenu.addItem(withTitle: "Sincronizar con Notas ahora", action: #selector(syncNow), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        let df = appMenu.addItem(withTitle: "Carpeta de Notas para notas nuevas", action: nil, keyEquivalent: "")
+        defaultFolderMenu.delegate = self
+        df.submenu = defaultFolderMenu
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Todas delante de las apps", action: #selector(allOnTop), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "Todas detrás de las apps", action: #selector(allBehind), keyEquivalent: "").target = self
@@ -246,7 +256,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusMenu()
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) { refreshStatusMenu() }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === defaultFolderMenu {
+            menu.removeAllItems()
+            let built = FolderMenu.build(selected: StickyStyle.defaultFolderID, target: self, action: #selector(defaultFolderPicked(_:)))
+            for item in built.items { built.removeItem(item); menu.addItem(item) }
+            NotesSync.shared.refreshFolders()
+            return
+        }
+        refreshStatusMenu()
+    }
+
+    @objc func defaultFolderPicked(_ sender: NSMenuItem) {
+        StickyStyle.defaultFolderID = sender.representedObject as? String
+    }
+
+    var defaultFolderPath: String {
+        NotesSync.shared.path(of: StickyStyle.defaultFolderID) ?? NotesSync.folderName
+    }
 
     func refreshStatusMenu() {
         guard let menu = statusItem?.menu else { return }
@@ -262,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let e = NotesSync.shared.lastError { status = "⚠︎ " + e }
         else if let d = NotesSync.shared.lastSync {
             let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-            status = "✓ Sincronizado con Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName) · \(f.string(from: d))"
+            status = "✓ Sincronizado con Notas › \(NotesSync.shared.accountName ?? "iCloud") · notas nuevas en \(defaultFolderPath) · \(f.string(from: d))"
         } else { status = "Carpeta de Notas: «\(NotesSync.folderName)»" }
         let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
         s.isEnabled = false

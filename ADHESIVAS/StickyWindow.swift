@@ -111,14 +111,73 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     @objc func toggleLayer() { setOnTop(!isOnTop) }
 
-    /// Abre la nota en Notas, o sincroniza si todavía no existe allí.
-    @objc func syncButtonAction() {
-        if let nid = sticky.noteID, syncState == .synced { NotesSync.shared.show(noteID: nid) }
-        else { scheduleSync(immediately: true) }
+    // MARK: Carpeta de Notas
+
+    /// Carpeta donde está (o estará) la nota.
+    var targetFolderID: String? { sticky.folderID ?? StickyStyle.defaultFolderID }
+
+    var folderPath: String {
+        NotesSync.shared.path(of: targetFolderID) ?? sticky.folderName ?? NotesSync.folderName
+    }
+
+    func syncMenu() -> NSMenu {
+        NotesSync.shared.refreshFolders()          // para la próxima vez, por si has creado carpetas
+        let m = NSMenu()
+        let st = NSMenuItem(title: syncTooltip, action: nil, keyEquivalent: "")
+        st.isEnabled = false
+        m.addItem(st)
+        m.addItem(.separator())
+        if sticky.noteID != nil {
+            let o = NSMenuItem(title: "Abrir en Notas", action: #selector(openInNotes), keyEquivalent: "")
+            o.target = self
+            m.addItem(o)
+        }
+        let sy = NSMenuItem(title: "Sincronizar ahora", action: #selector(syncNowAction), keyEquivalent: "")
+        sy.target = self
+        m.addItem(sy)
+        m.addItem(.separator())
+        let save = NSMenuItem(title: "Guardar en", action: nil, keyEquivalent: "")
+        save.submenu = FolderMenu.build(selected: targetFolderID, target: self, action: #selector(folderPicked(_:)))
+        m.addItem(save)
+        let def = NSMenuItem(title: "Usar esta carpeta para notas nuevas", action: #selector(useFolderAsDefault), keyEquivalent: "")
+        def.target = self
+        m.addItem(def)
+        return m
+    }
+
+    @objc func openInNotes() { if let nid = sticky.noteID { NotesSync.shared.show(noteID: nid) } }
+    @objc func syncNowAction() { scheduleSync(immediately: true); AppDelegate.shared?.syncNow() }
+    @objc func useFolderAsDefault() { StickyStyle.defaultFolderID = targetFolderID }
+
+    @objc func folderPicked(_ sender: NSMenuItem) {
+        guard let fid = sender.representedObject as? String else { return }
+        sticky.folderID = fid
+        sticky.folderName = NotesSync.shared.path(of: fid)
+        persist()
+        if let nid = sticky.noteID {
+            syncState = .syncing
+            NotesSync.shared.move(noteID: nid, toFolder: fid) { [weak self] ok in
+                guard let self else { return }
+                if ok { self.lastSyncDate = Date() }
+                self.syncState = ok ? .synced : .error
+            }
+        } else {
+            paper.toolbar.refresh()
+            scheduleSync(immediately: true)
+        }
+    }
+
+    /// Notas dice dónde está la nota (por si la has movido allí).
+    func updateFolder(id: String, name: String) {
+        guard sticky.folderID != id else { return }
+        sticky.folderID = id
+        sticky.folderName = NotesSync.shared.path(of: id) ?? name
+        persist()
+        paper.toolbar.refresh()
     }
 
     var syncTooltip: String {
-        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(NotesSync.folderName)"
+        let place = "Notas › \(NotesSync.shared.accountName ?? "iCloud") › \(folderPath)"
         switch syncState {
         case .local: return "Aún no está en Notas (se guarda al escribir)"
         case .syncing: return "Sincronizando con \(place)…"
@@ -427,12 +486,14 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             guard !text.isEmpty else { return }
             syncInFlight = true
             syncState = .syncing
-            NotesSync.shared.create(text: text) { [weak self] id in
+            let folder = targetFolderID
+            NotesSync.shared.create(text: text, folderID: folder) { [weak self] id in
                 guard let self else { return }
                 self.syncInFlight = false
                 if let id, !id.isEmpty {
                     self.sticky.noteID = id
                     self.sticky.lastSynced = text
+                    if self.sticky.folderID == nil { self.sticky.folderID = folder }
                     self.persist()
                     self.lastSyncDate = Date()
                     self.syncState = .synced
@@ -770,7 +831,9 @@ final class StickyToolbar: NSView {
         close.onClick = { [weak self] _ in self?.controller?.deleteAction() }
         add.onClick = { [weak self] _ in self?.controller?.newAction() }
         pinButton.onClick = { [weak self] _ in self?.controller?.toggleLayer() }
-        sync.onClick = { [weak self] _ in self?.controller?.syncButtonAction() }
+        sync.onClick = { [weak self] b in
+            self?.controller?.syncMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+        }
         check.onClick = { [weak self] _ in self?.controller?.toggleChecklist() }
         table.onClick = { [weak self] _ in self?.controller?.insertTable() }
         color.onClick = { [weak self] b in
@@ -874,4 +937,50 @@ final class PlaceholderTextView: NSTextView {
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true }
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+}
+
+// MARK: Menú de carpetas de Notas (con subcarpetas)
+
+enum FolderMenu {
+    static func build(selected: String?, target: AnyObject, action: Selector) -> NSMenu {
+        let m = NSMenu()
+        add(parent: nil, to: m, selected: selected, target: target, action: action)
+        if m.items.isEmpty {
+            let i = NSMenuItem(title: "Cargando carpetas… vuelve a abrir el menú", action: nil, keyEquivalent: "")
+            i.isEnabled = false
+            m.addItem(i)
+        }
+        return m
+    }
+
+    private static func contains(_ id: String, selected: String?) -> Bool {
+        guard let selected else { return false }
+        if id == selected { return true }
+        return NotesSync.shared.children(of: id).contains { contains($0.id, selected: selected) }
+    }
+
+    private static func add(parent: String?, to menu: NSMenu, selected: String?, target: AnyObject, action: Selector) {
+        for f in NotesSync.shared.children(of: parent) {
+            let kids = NotesSync.shared.children(of: f.id)
+            let item = NSMenuItem(title: f.name, action: nil, keyEquivalent: "")
+            if kids.isEmpty {
+                item.action = action
+                item.target = target
+                item.representedObject = f.id
+                item.state = f.id == selected ? .on : .off
+            } else {
+                let sub = NSMenu()
+                let here = NSMenuItem(title: "Guardar aquí (\(f.name))", action: action, keyEquivalent: "")
+                here.target = target
+                here.representedObject = f.id
+                here.state = f.id == selected ? .on : .off
+                sub.addItem(here)
+                sub.addItem(.separator())
+                add(parent: f.id, to: sub, selected: selected, target: target, action: action)
+                item.submenu = sub
+                if contains(f.id, selected: selected) { item.state = .mixed }
+            }
+            menu.addItem(item)
+        }
+    }
 }

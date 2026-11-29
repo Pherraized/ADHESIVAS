@@ -12,6 +12,9 @@ struct Sticky: Codable {
     var lastSynced: String?
     /// true: delante de todas las ventanas (post-it). false: detrás de las apps, sobre el escritorio.
     var onTop: Bool?
+    /// Carpeta de Notas donde se guarda (nil = carpeta por defecto).
+    var folderID: String?
+    var folderName: String?
 }
 
 enum StickyText {
@@ -132,6 +135,12 @@ enum StickyStyle {
                 u.string(forKey: "defaultFont") ?? "Courier",
                 size > 0 ? CGFloat(size) : 16,
                 u.object(forKey: "defaultOnTop") as? Bool ?? true)
+    }
+
+    /// Carpeta de Notas para las notas nuevas (nil = ADHESIVAS).
+    static var defaultFolderID: String? {
+        get { UserDefaults.standard.string(forKey: "defaultFolderID") }
+        set { UserDefaults.standard.set(newValue, forKey: "defaultFolderID") }
     }
 
     static func setDefaults(color: String, fontName: String, fontSize: CGFloat, onTop: Bool) {

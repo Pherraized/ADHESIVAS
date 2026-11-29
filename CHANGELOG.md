@@ -1,5 +1,13 @@
 # ADHESIVAS · historial de versiones
 
+## 1.5 · 29/11/2026 — Carpetas y subcarpetas de Notas
+- Cada nota se puede guardar en cualquier carpeta o subcarpeta de Notas: menú de la nube › «Guardar en», con el árbol de carpetas. Si la nota ya existe, se mueve allí.
+- «Carpeta de Notas para notas nuevas» en el menú ADHESIVAS, y «Usar esta carpeta para notas nuevas» en cada nota.
+- Si mueves una nota de carpeta en Notas, la adhesiva sigue enlazada y lo sabe (probado). Si la borras en Notas, esté en la carpeta que esté, la adhesiva desaparece (probado).
+- La nube abre un menú: estado y carpeta, «Abrir en Notas», «Sincronizar ahora», «Guardar en».
+- Las adhesivas nuevas que nacen en Notas siguen saliendo solo de la carpeta ADHESIVAS, para no llenar la pantalla con todas tus notas.
+- Proyecto preparado para Claude Code: CLAUDE.md completo y docs/PROYECTO.md.
+
 ## 1.4 · 29/11/2026 — Listas con casillas y tablas
 - Listas con casillas ☐/☑: botón de lista en la barra o ⇧⌘L (como en Notas). Intro crea otra casilla; Intro en una casilla vacía termina la lista. Las marcadas se ven tachadas (probado con captura). Clic en la casilla para marcarla (pendiente de que lo pruebe Pablo).
 - En Notas las casillas llegan como texto ☐/☑, que se ve en el Mac y en el iPhone y se sincroniza en los dos sentidos. Notas no deja crear casillas de verdad desde otra app.
