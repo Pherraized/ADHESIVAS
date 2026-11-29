@@ -20,7 +20,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private(set) var sticky: Sticky
     let panel: StickyPanel
     private let paper: PaperView
-    private let textView: NSTextView
+    private let textView: PlaceholderTextView
     private let scroll: NSScrollView
 
     private(set) var syncInFlight = false
@@ -34,7 +34,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                             backing: .buffered, defer: false)
         paper = PaperView(frame: NSRect(origin: .zero, size: sticky.frame.size))
         scroll = NSScrollView()
-        textView = NSTextView()
+        textView = PlaceholderTextView()
         super.init()
 
         panel.isFloatingPanel = true
@@ -97,7 +97,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     func show(focus: Bool) {
         if focus {
+            panel.alphaValue = 0
             panel.makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                panel.animator().alphaValue = 1
+            }
+            paper.showToolbar()
             NSApp.activate()
             panel.makeFirstResponder(textView)
             textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
@@ -382,6 +388,14 @@ final class PaperView: NSView {
         tracking = t
     }
 
+    func showToolbar() {
+        fade(1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self, let w = self.window else { return }
+            if !NSMouseInRect(NSEvent.mouseLocation, w.frame, false) { self.fade(0) }
+        }
+    }
+
     override func mouseEntered(with event: NSEvent) { fade(1) }
     override func mouseExited(with event: NSEvent) { fade(0) }
     private func fade(_ a: CGFloat) {
@@ -446,8 +460,10 @@ final class PaperView: NSView {
         // Grano del papel y luz en la esquina levantada.
         Self.grain.setFill()
         p.fill(using: .sourceOver)
-        let lift = NSGradient(colors: [NSColor.black.withAlphaComponent(0.0), NSColor.black.withAlphaComponent(0.07)])
-        lift?.draw(in: NSRect(x: p.midX, y: p.minY - 2, width: p.width / 2, height: p.height * 0.35), angle: -45)
+        // Sombra suave donde el papel se despega (abajo a la derecha), sin bordes.
+        NSGradient(colors: [NSColor.black.withAlphaComponent(0.09), NSColor.black.withAlphaComponent(0)])?
+            .draw(fromCenter: NSPoint(x: p.maxX, y: p.minY), radius: 0,
+                  toCenter: NSPoint(x: p.maxX, y: p.minY), radius: p.width * 0.75, options: [])
         NSGraphicsContext.restoreGraphicsState()
 
         // Esquina doblada (reverso del papel).
@@ -480,52 +496,90 @@ final class PaperView: NSView {
 
 // MARK: Barra superior (aparece al pasar el ratón; arrastrar mueve la nota)
 
+/// Botón redondo dibujado a mano: el símbolo siempre centrado y con sus proporciones reales.
+final class RoundToolButton: NSView {
+    let symbol: String
+    var tint: NSColor = .black { didSet { needsDisplay = true } }
+    var onClick: ((RoundToolButton) -> Void)?
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    init(symbol: String, tip: String) {
+        self.symbol = symbol
+        super.init(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+        toolTip = tip
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(tip)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { onClick?(self) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let d = min(bounds.width, bounds.height)
+        let circle = NSRect(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2, width: d, height: d).insetBy(dx: 0.5, dy: 0.5)
+        let alpha: CGFloat = pressed ? 0.24 : (hovering ? 0.16 : 0.08)
+        tint.withAlphaComponent(alpha).setFill()
+        NSBezierPath(ovalIn: circle).fill()
+
+        let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            .applying(.init(paletteColors: [tint.withAlphaComponent(hovering ? 0.95 : 0.7)]))
+        guard let img = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(cfg) else { return }
+        let sz = img.size
+        img.draw(in: NSRect(x: circle.midX - sz.width / 2, y: circle.midY - sz.height / 2, width: sz.width, height: sz.height))
+    }
+}
+
 final class StickyToolbar: NSView {
     weak var controller: StickyController?
-    private var buttons: [NSButton] = []
+    private let close = RoundToolButton(symbol: "xmark", tip: "Eliminar nota")
+    private let color = RoundToolButton(symbol: "paintpalette", tip: "Color")
+    private let font = RoundToolButton(symbol: "textformat", tip: "Tipografía")
+    private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⌃⌥N)")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let specs: [(String, String, Selector)] = [
-            ("paintpalette", "Color", #selector(colorTapped(_:))),
-            ("textformat", "Tipografía", #selector(fontTapped(_:))),
-            ("plus", "Nota nueva", #selector(newTapped)),
-            ("xmark", "Eliminar", #selector(closeTapped)),
-        ]
-        for (symbol, tip, sel) in specs {
-            let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: sel)
-            b.isBordered = false
-            b.toolTip = tip
-            b.imageScaling = .scaleProportionallyDown
-            b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-            addSubview(b)
-            buttons.append(b)
+        [close, color, font, add].forEach(addSubview)
+        close.onClick = { [weak self] _ in self?.controller?.deleteAction() }
+        add.onClick = { [weak self] _ in self?.controller?.newAction() }
+        color.onClick = { [weak self] b in
+            self?.controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+        }
+        font.onClick = { [weak self] b in
+            self?.controller?.fontMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func tint(_ c: NSColor) { buttons.forEach { $0.contentTintColor = c.withAlphaComponent(0.6) } }
+    func tint(_ c: NSColor) { [close, color, font, add].forEach { $0.tint = c } }
 
+    /// ✕ a la izquierda, ＋ a la derecha y color/letra centrados: todo del mismo tamaño y a la misma distancia.
     override func layout() {
         super.layout()
-        var x = bounds.maxX - 8
-        for b in buttons.reversed() {
-            x -= 20
-            b.frame = NSRect(x: x, y: (bounds.height - 18) / 2, width: 18, height: 18)
-            x -= 4
-        }
+        let s: CGFloat = 20, gap: CGFloat = 6, m: CGFloat = 8
+        let y = (bounds.height - s) / 2
+        close.frame = NSRect(x: m, y: y, width: s, height: s)
+        add.frame = NSRect(x: bounds.maxX - m - s, y: y, width: s, height: s)
+        color.frame = NSRect(x: bounds.midX - gap / 2 - s, y: y, width: s, height: s)
+        font.frame = NSRect(x: bounds.midX + gap / 2, y: y, width: s, height: s)
     }
 
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
-
-    @objc private func colorTapped(_ sender: NSButton) {
-        controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: sender)
-    }
-    @objc private func fontTapped(_ sender: NSButton) {
-        controller?.fontMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: sender)
-    }
-    @objc private func newTapped() { controller?.newAction() }
-    @objc private func closeTapped() { controller?.deleteAction() }
 }
 
 // MARK: Esquina para redimensionar
@@ -548,4 +602,20 @@ final class ResizeGrip: NSView {
         let height = max(w.minSize.height, startFrame.height + (startMouse.y - m.y))
         w.setFrame(NSRect(x: startFrame.minX, y: startFrame.maxY - height, width: width, height: height), display: true)
     }
+}
+
+// MARK: Texto con indicación
+
+final class PlaceholderTextView: NSTextView {
+    var placeholder = "Escribe aquí…"
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, let font else { return }
+        let ink = (textColor ?? .black).withAlphaComponent(0.35)
+        let origin = NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 5),
+                             y: textContainerInset.height)
+        (placeholder as NSString).draw(at: origin, withAttributes: [.font: font, .foregroundColor: ink])
+    }
+    override func didChangeText() { super.didChangeText(); needsDisplay = true }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
 }

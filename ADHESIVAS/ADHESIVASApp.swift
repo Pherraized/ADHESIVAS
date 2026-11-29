@@ -4,6 +4,12 @@ import ServiceManagement
 @main
 enum ADHESIVASMain {
     static func main() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
+            Snapshot.render(to: args[i + 1])
+            return
+        }
+        if !Instance.claim() { exit(0) }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -38,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             newSticky(focus: true, text: "Bienvenido a ADHESIVAS\n⌃⌥N  nota nueva\n⌃⌥S  mostrar / ocultar\nPasa el ratón por arriba para cambiar color y letra.")
         }
 
+        LaunchAgent.ensureOnFirstRun()
+
         NotesSync.shared.onError = { [weak self] _ in self?.refreshStatusMenu() }
         syncNow()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.syncNow() }
@@ -59,9 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let size = NSSize(width: 260, height: 240)
         let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let off = CGFloat(cascade % 8) * 28
-        cascade += 1
-        let origin = NSPoint(x: vf.maxX - size.width - 40 - off, y: vf.maxY - size.height - 30 - off)
+        var origin: NSPoint
+        if focus {
+            // Aparece donde está el ratón, para que se vea al momento.
+            let m = NSEvent.mouseLocation
+            origin = NSPoint(x: m.x - 40, y: m.y - size.height + 30)
+        } else {
+            let off = CGFloat(cascade % 8) * 28
+            cascade += 1
+            origin = NSPoint(x: vf.maxX - size.width - 40 - off, y: vf.maxY - size.height - 30 - off)
+        }
+        origin.x = min(max(origin.x, vf.minX + 4), vf.maxX - size.width - 4)
+        origin.y = min(max(origin.y, vf.minY + 4), vf.maxY - size.height - 4)
         let s = Sticky(id: UUID(), noteID: noteID, text: text, color: d.color, fontName: d.fontName, fontSize: d.fontSize,
                        frame: NSRect(origin: origin, size: size), lastSynced: noteID != nil ? text : nil)
         StickyStore.shared.upsert(s)
@@ -197,8 +214,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let s = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
         s.isEnabled = false
         menu.addItem(.separator())
-        let login = menu.addItem(withTitle: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let login = menu.addItem(withTitle: "Arrancar con el Mac y mantener siempre abierta", action: #selector(toggleLogin), keyEquivalent: "")
+        login.state = LaunchAgent.isEnabled ? .on : .off
+        if LaunchAgent.needsApproval {
+            let w = menu.addItem(withTitle: "⚠︎ Actívala en Ajustes › General › Ítems de inicio", action: #selector(openLoginSettings), keyEquivalent: "")
+            w.target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Salir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
@@ -211,10 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch { NSSound.beep() }
+        LaunchAgent.setEnabled(!LaunchAgent.isEnabled)
         refreshStatusMenu()
     }
+
+    @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
 }

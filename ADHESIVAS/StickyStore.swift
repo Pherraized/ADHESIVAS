@@ -27,6 +27,8 @@ final class StickyStore {
     static let shared = StickyStore()
     private(set) var stickies: [Sticky] = []
     private var pendingSave: DispatchWorkItem?
+    /// En modo captura (--snapshot) no se escribe nada en disco.
+    var readOnly = false
 
     private var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -60,6 +62,7 @@ final class StickyStore {
 
     func saveNow() {
         pendingSave?.cancel()
+        guard !readOnly else { return }
         guard let data = try? JSONEncoder().encode(stickies) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }

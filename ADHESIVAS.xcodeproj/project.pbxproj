@@ -6,9 +6,28 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		AD0000000000000000000031 /* com.pabloherraiz.adhesivas.agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = AD0000000000000000000030 /* com.pabloherraiz.adhesivas.agent.plist */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		AD0000000000000000000001 /* ADHESIVAS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ADHESIVAS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD0000000000000000000030 /* com.pabloherraiz.adhesivas.agent.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = LaunchAgents/com.pabloherraiz.adhesivas.agent.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AD0000000000000000000032 /* Copy Launch Agent */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchAgents;
+			dstSubfolderSpec = 1;
+			files = (
+				AD0000000000000000000031 /* com.pabloherraiz.adhesivas.agent.plist in CopyFiles */,
+			);
+			name = "Copy Launch Agent";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AD0000000000000000000002 /* ADHESIVAS */ = {
@@ -33,6 +52,7 @@
 			isa = PBXGroup;
 			children = (
 				AD0000000000000000000002 /* ADHESIVAS */,
+				AD0000000000000000000030 /* com.pabloherraiz.adhesivas.agent.plist */,
 				AD0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -55,6 +75,7 @@
 				AD0000000000000000000010 /* Sources */,
 				AD0000000000000000000003 /* Frameworks */,
 				AD0000000000000000000011 /* Resources */,
+				AD0000000000000000000032 /* Copy Launch Agent */,
 			);
 			buildRules = (
 			);
@@ -169,7 +190,7 @@
 				DEVELOPMENT_TEAM = "";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_ENTITLEMENTS = ADHESIVAS.entitlements;
 				INFOPLIST_KEY_LSUIElement = YES;
@@ -182,7 +203,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pabloherraiz.adhesivas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -198,7 +219,7 @@
 				DEVELOPMENT_TEAM = "";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_ENTITLEMENTS = ADHESIVAS.entitlements;
 				INFOPLIST_KEY_LSUIElement = YES;
@@ -211,7 +232,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pabloherraiz.adhesivas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
