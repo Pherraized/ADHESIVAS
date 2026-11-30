@@ -1191,7 +1191,7 @@ final class StickyToolbar: NSView {
     private let clip = RoundToolButton(symbol: "paperclip", tip: "Adjuntar archivo (⇧⌘A) · también puedes arrastrarlo a la nota")
     private let emoji = RoundToolButton(symbol: "smiley", tip: "Emojis (⌃⌘Espacio)")
     private let sync = RoundToolButton(symbol: "checkmark.icloud", tip: "Sincronización")
-    private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⌃⌥N)")
+    private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⇧⌘N)")
     private var all: [RoundToolButton] { [close, pinButton, color, font, check, clip, emoji, sync, add] }
 
     override init(frame: NSRect) {

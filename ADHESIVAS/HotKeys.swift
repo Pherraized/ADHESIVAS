@@ -6,6 +6,7 @@ import os
 final class HotKeys {
     static let shared = HotKeys()
     static let controlOption = UInt32(controlKey | optionKey)
+    static let shiftCommand = UInt32(shiftKey | cmdKey)
 
     private var handlers: [UInt32: () -> Void] = [:]
     private var refs: [EventHotKeyRef?] = []

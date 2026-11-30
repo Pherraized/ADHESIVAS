@@ -62,7 +62,7 @@ git tag -f v1.6 && git push origin main && git push -f origin v1.6
 | `NotesSync.swift` | JavaScript for Automation (`osascript -l JavaScript`) en una cola en serie: listar, crear, actualizar, mover, borrar, mostrar y árbol de carpetas. |
 | `NotesHTML.swift` | Conversión entre texto y HTML de Notas: casillas ☐/☑ como texto y tablas `| a | b |` ↔ `<table>`. |
 | `StickyExtras.swift` | Emojis rápidos (`Emojis`, `EmojiGrid`), categorías (`StickyCategory` en StickyStore, `CategoryUI` para crear/editar/elegir), `AttachmentBar` (etiquetas 📎) y `ClosureMenuItem`. |
-| `HotKeys.swift` | Atajos globales con Carbon: ⌃⌥N (nota nueva), ⌃⌥S (mostrar/ocultar). |
+| `HotKeys.swift` | Atajos globales con Carbon: ⇧⌘N y ⌃⌥N (nota nueva), ⌃⌥S (mostrar/ocultar). |
 | `LaunchAgent.swift` | Agente de inicio, `Instance` (la copia de launchd tiene prioridad) y `Snapshot` (render a PNG). |
 
 ## Reglas de sincronización (aprendidas probando)

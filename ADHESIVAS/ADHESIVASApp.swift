@@ -46,7 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         buildStatusItem()
 
         HotKeys.shared.install()
-        // ⌃⌥N nueva nota · ⌃⌥S mostrar/ocultar todas
+        // ⇧⌘N nota nueva (elegido por Pablo, 30/11/2026; ojo: se lo quita al Finder y a los navegadores)
+        // · ⌃⌥N, el de antes, también · ⌃⌥S mostrar/ocultar todas
+        if !HotKeys.shared.register(keyCode: 45, modifiers: HotKeys.shiftCommand, id: 3, action: { [weak self] in self?.newSticky(focus: true) }) {
+            hotKeyProblems.append("⇧⌘N")
+        }
         if !HotKeys.shared.register(keyCode: 45, modifiers: HotKeys.controlOption, id: 1, action: { [weak self] in self?.newSticky(focus: true) }) {
             hotKeyProblems.append("⌃⌥N")
         }
@@ -68,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for s in StickyStore.shared.stickies { open(s, focus: false) }
         if StickyStore.shared.stickies.isEmpty && !UserDefaults.standard.bool(forKey: "launchedBefore") {
             UserDefaults.standard.set(true, forKey: "launchedBefore")
-            newSticky(focus: true, text: "Bienvenido a ADHESIVAS\n⌃⌥N  nota nueva\n⌃⌥S  mostrar / ocultar\nPasa el ratón por arriba para cambiar color y letra.")
+            newSticky(focus: true, text: "Bienvenido a ADHESIVAS\n⇧⌘N  nota nueva\n⌃⌥S  mostrar / ocultar\nPasa el ratón por arriba para cambiar color y letra.")
         }
 
         LaunchAgent.ensureOnFirstRun()
@@ -310,7 +314,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Acerca de ADHESIVAS", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n").target = self
+        let nn = appMenu.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n")
+        nn.keyEquivalentModifierMask = [.shift, .command]
+        nn.target = self
         let ci = appMenu.addItem(withTitle: "Categorías", action: nil, keyEquivalent: "")
         categoryMenu.delegate = self
         ci.submenu = categoryMenu
@@ -414,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let menu = statusItem?.menu else { return }
         menu.removeAllItems()
         let n = menu.addItem(withTitle: "Nota nueva", action: #selector(newStickyAction), keyEquivalent: "n")
-        n.keyEquivalentModifierMask = [.control, .option]
+        n.keyEquivalentModifierMask = [.shift, .command]
         let t = menu.addItem(withTitle: hidden ? "Mostrar notas" : "Ocultar notas", action: #selector(toggleAll), keyEquivalent: "s")
         t.keyEquivalentModifierMask = [.control, .option]
         menu.addItem(.separator())

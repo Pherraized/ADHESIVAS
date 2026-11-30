@@ -1,10 +1,10 @@
 # ADHESIVAS · proyecto
 
 ## Visión
-Notas adhesivas rápidas en el Mac, con aspecto de post-it real y siempre a mano (⌃⌥N desde cualquier app), guardadas en Notas de iCloud para verlas también en el iPhone.
+Notas adhesivas rápidas en el Mac, con aspecto de post-it real y siempre a mano (⇧⌘N desde cualquier app; antes ⌃⌥N), guardadas en Notas de iCloud para verlas también en el iPhone.
 
 ## Decisiones de Pablo
-- Sincronización con Apple Notas (cuenta ICLOUD), varias notas a la vez y ⌃⌥N para crear.
+- Sincronización con Apple Notas (cuenta ICLOUD), varias notas a la vez y ⇧⌘N para crear (30/11/2026, aunque se lo quite al Finder y a los navegadores).
 - Montada como FAINDER: proyecto Xcode en ~/Developer, firmada, CHANGELOG y git; desarrollo en Claude Code.
 - Icono de post-it realista; Dock y barra de menús.
 - Arranca con el Mac y se reabre sola si se cae.
