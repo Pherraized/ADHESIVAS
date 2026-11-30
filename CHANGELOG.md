@@ -1,5 +1,10 @@
 # ADHESIVAS · historial de versiones
 
+## 1.11 · 30/11/2026 — Categorías también en Notas
+- Cada nota con categoría lleva en Notas una última línea con su etiqueta: «#MAKERS», «#LOCK-AND-STOCK» (sin espacios). Así se ve y se busca en el iPhone. En la adhesiva esa línea no aparece: la categoría ya sale arriba (probado con Notas: se envía, se lee y se reconoce la categoría).
+- Funciona en los dos sentidos: si en Notas cambias la etiqueta por la de otra categoría, la adhesiva cambia de categoría y de color; si la borras, se queda sin categoría.
+- En Notas es texto que se puede buscar, no una etiqueta de la lista de etiquetas de Notas (Notas solo las crea cuando las escribes a mano).
+
 ## 1.10 · 30/11/2026 — Categorías a la vista
 - Botón 🏷 en la barra para elegir la categoría de cada nota (antes estaba escondida dentro de 🎨). La barra queda: ✕ 📌 | 🏷 🎨 Aa ☑ 📎 😀 | ☁︎ ＋ (probado con captura).
 - La categoría se ve arriba como una etiqueta con fondo y bordes redondeados (probado con captura).

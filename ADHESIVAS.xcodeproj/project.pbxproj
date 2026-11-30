@@ -190,7 +190,7 @@
 				DEVELOPMENT_TEAM = "";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_ENTITLEMENTS = ADHESIVAS.entitlements;
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "ADHESIVAS guarda y sincroniza tus notas adhesivas en la carpeta ADHESIVAS de la app Notas.";
@@ -202,7 +202,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.10;
+				MARKETING_VERSION = 1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pabloherraiz.adhesivas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -218,7 +218,7 @@
 				DEVELOPMENT_TEAM = "";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				ENABLE_HARDENED_RUNTIME = YES;
 				CODE_SIGN_ENTITLEMENTS = ADHESIVAS.entitlements;
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "ADHESIVAS guarda y sincroniza tus notas adhesivas en la carpeta ADHESIVAS de la app Notas.";
@@ -230,7 +230,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.10;
+				MARKETING_VERSION = 1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pabloherraiz.adhesivas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

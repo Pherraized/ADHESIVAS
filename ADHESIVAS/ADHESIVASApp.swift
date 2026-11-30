@@ -290,7 +290,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for r in remote where !known.contains(r.id) && !deletedNoteIDs.contains(r.id) {
             guard let text = r.text else { continue }
-            let c = newSticky(focus: false, text: StickyText.normalize(text), noteID: r.id)
+            let (body, tag, cat) = CategoryTag.split(StickyText.normalize(text))
+            let c = newSticky(focus: false, text: body, noteID: r.id, category: cat)
+            c.markTagSynced(tag, category: cat)
             c.remoteModified = r.modified
             if let att = r.attachments, !att.isEmpty { c.mergeRemoteAttachments(att) }
             Log.sync.info("Nota nueva desde Notas")

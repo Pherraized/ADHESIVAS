@@ -16,7 +16,7 @@ Notas adhesivas rápidas en el Mac, con aspecto de post-it real y siempre a mano
 
 ## Pendientes / ideas
 - Atajo: ⇧⌘N funciona (probado 30/11/2026). ⌃⌥N nunca llegó a la app; probablemente lo usa otra cosa del Mac.
-- Categorías solo en este Mac: ¿sincronizarlas con Notas (por ejemplo como carpeta o etiqueta #)?
+- Categorías: en Notas como última línea «#NOMBRE» (1.11). La lista de categorías (nombre, emoji, color) sigue solo en este Mac.
 - Regla 3: en conflicto se guarda «COPIA DE NOTAS (conflicto …)»; regla 2 se queda como está (decisión de Pablo, 29/11/2026).
 - Sincronizar el estilo (color, letra y posición) entre Macs: ahora solo es local.
 - Firma Developer ID y notarización si se comparte con el equipo.

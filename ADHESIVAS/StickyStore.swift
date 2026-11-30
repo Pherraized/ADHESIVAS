@@ -21,6 +21,36 @@ struct Sticky: Codable {
     var attachments: [StickyAttachment]?
     /// Adjuntos que has quitado y aún hay que quitar en Notas.
     var removedAttachments: [String]?
+    /// Etiqueta de categoría que tiene ahora la nota en Notas («#MAKERS»), para saber si hay que actualizarla.
+    var syncedCategoryTag: String?
+}
+
+/// La categoría viaja a Notas como última línea «#MAKERS» / «#LOCK-AND-STOCK» (en Notas no caben espacios).
+/// En la adhesiva no se ve: se quita al leer y se pone al enviar. Cambiarla en el iPhone cambia la categoría.
+enum CategoryTag {
+    static func tag(_ c: StickyCategory) -> String {
+        let words = c.name.uppercased().split(whereSeparator: { $0.isWhitespace })
+        let clean = words.map { $0.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } }.filter { !$0.isEmpty }
+        return "#" + clean.joined(separator: "-")
+    }
+    static func tag(for id: String?) -> String? { StickyCategory.find(id).map(tag) }
+
+    static func join(_ text: String, _ tag: String?) -> String {
+        guard let tag else { return text }
+        return text.isEmpty ? tag : text + "\n\n" + tag
+    }
+
+    /// Separa la etiqueta de una categoría conocida si es la última línea. Devuelve (texto, etiqueta, categoría).
+    static func split(_ text: String) -> (String, String?, StickyCategory?) {
+        var lines = text.components(separatedBy: "\n")
+        guard let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasPrefix("#"),
+              let c = StickyCategory.all.first(where: { tag($0).caseInsensitiveCompare(last) == .orderedSame }) else {
+            return (text, nil, nil)
+        }
+        lines.removeLast()
+        while let l = lines.last, l.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        return (lines.joined(separator: "\n"), tag(c), c)
+    }
 }
 
 struct StickyAttachment: Codable, Equatable {

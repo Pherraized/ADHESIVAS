@@ -49,6 +49,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let t = StickyText.normalize(sticky.text)
         if sticky.noteID == nil { return !t.isEmpty || !pendingUploads.isEmpty }
         return t != StickyText.normalize(sticky.lastSynced ?? "") || !pendingUploads.isEmpty || !(sticky.removedAttachments ?? []).isEmpty
+            || CategoryTag.tag(for: sticky.categoryID) != sticky.syncedCategoryTag
     }
 
     init(sticky: Sticky) {
@@ -555,6 +556,21 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if let c { sticky.color = c.color }
         applyStyle()
         persist()
+        scheduleSync(immediately: true)          // la etiqueta «#…» en Notas
+    }
+
+    /// La etiqueta ha llegado de Notas: se apunta y, si es otra, cambia la categoría (sin volver a enviarla).
+    func markTagSynced(_ tag: String?, category: StickyCategory?) {
+        sticky.syncedCategoryTag = tag
+        if let category, category.id != sticky.categoryID {
+            sticky.categoryID = category.id
+            sticky.color = category.color
+            applyStyle()
+        } else if tag == nil, sticky.categoryID != nil {
+            sticky.categoryID = nil                // la quitaste en Notas
+            applyStyle()
+        }
+        persist()
     }
 
     /// La categoría ha cambiado (nombre, emoji o color) o se ha borrado.
@@ -563,6 +579,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if let c, c.id == sticky.categoryID { sticky.color = c.color }
         applyStyle()
         persist()
+        // Si ha cambiado el nombre, la etiqueta de Notas se actualiza en la siguiente sincronización (needsPush).
     }
 
     @objc func customColor() {
@@ -768,19 +785,23 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     private func performSync() {
         let text = StickyText.normalize(sticky.text)
+        let tag = CategoryTag.tag(for: sticky.categoryID)
+        let notesText = CategoryTag.join(text, tag)
         if syncInFlight { dirtyWhileInFlight = true; return }
         let uploads = pendingUploads.map(\.name)
         let paths = uploads.map { Attachments.url(sticky.id, $0).path }
         if let nid = sticky.noteID {
             let removed = sticky.removedAttachments ?? []
-            if text == StickyText.normalize(sticky.lastSynced ?? "") && uploads.isEmpty && removed.isEmpty { return }
+            if text == StickyText.normalize(sticky.lastSynced ?? "") && uploads.isEmpty && removed.isEmpty
+                && tag == sticky.syncedCategoryTag { return }
             syncInFlight = true
             syncState = .syncing
-            NotesSync.shared.update(noteID: nid, text: text, attach: paths, removed: removed) { [weak self] ok in
+            NotesSync.shared.update(noteID: nid, text: notesText, attach: paths, removed: removed) { [weak self] ok in
                 guard let self else { return }
                 self.syncInFlight = false
                 if ok {
                     self.sticky.lastSynced = text
+                    self.sticky.syncedCategoryTag = tag
                     self.markUploaded(uploads)
                     self.sticky.removedAttachments?.removeAll { removed.contains($0) }
                     self.persist(); self.lastSyncDate = Date(); self.syncState = .synced
@@ -794,7 +815,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
             syncState = .syncing
             let folder = targetFolderID
             // Referencia fuerte a propósito: si cierras la adhesiva mientras se crea, hay que saber su id para borrarla.
-            NotesSync.shared.create(text: text, folderID: folder, attach: paths) { [self] id in
+            NotesSync.shared.create(text: notesText, folderID: folder, attach: paths) { [self] id in
                 self.syncInFlight = false
                 if self.discardWhenCreated {
                     if let id, !id.isEmpty { AppDelegate.shared?.discardNote(id) }
@@ -803,6 +824,7 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
                 if let id, !id.isEmpty {
                     self.sticky.noteID = id
                     self.sticky.lastSynced = text
+                    self.sticky.syncedCategoryTag = tag
                     self.markUploaded(uploads)
                     if self.sticky.folderID == nil { self.sticky.folderID = folder }
                     self.persist()
@@ -829,10 +851,14 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Devuelve false si no se ha podido procesar ahora (estás escribiendo o se está enviando): se reintenta luego.
     @discardableResult
     func receiveRemote(_ remoteText: String) -> Bool {
-        let r = StickyText.normalize(remoteText)
+        // La última línea «#MAKERS» es la categoría: no forma parte del texto de la adhesiva.
+        let (r, tag, cat) = CategoryTag.split(StickyText.normalize(remoteText))
         let last = StickyText.normalize(sticky.lastSynced ?? "")
-        if r == last { return true }
+        let tagChanged = tag != sticky.syncedCategoryTag
+        if r == last && !tagChanged { return true }
         guard !syncInFlight, pendingSync == nil, !textView.hasMarkedText() else { return false }
+        if tagChanged { markTagSynced(tag, category: cat) }
+        if r == last { return true }
         let local = StickyText.normalize(textView.string)
         if local == last || local == r {
             let sel = textView.selectedRange()
