@@ -417,6 +417,13 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         panel.makeFirstResponder(textView)
     }
 
+    /// Clic en el papel (fuera del texto): a escribir, con el cursor al final.
+    func focusText(atEnd: Bool) {
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(textView)
+        if atEnd { textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0)) }
+    }
+
     func insertText(_ t: String) {
         panel.makeFirstResponder(textView)
         replace(textView.selectedRange(), with: t, caret: textView.selectedRange().location + (t as NSString).length)
@@ -968,6 +975,13 @@ final class PaperView: NSView {
 
     override var isFlipped: Bool { false }
 
+    /// Arrastrar desde cualquier parte del papel sin texto (márgenes, franja de abajo) mueve la nota.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        guard let w = window else { return }
+        if !WindowMover.track(event, in: w) { controller?.focusText(atEnd: true) }
+    }
+
     var paperRect: NSRect {
         NSRect(x: PaperInset.left, y: PaperInset.bottom,
                width: bounds.width - PaperInset.left - PaperInset.right,
@@ -1203,7 +1217,7 @@ final class StickyToolbar: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func tint(_ c: NSColor) { all.forEach { $0.tint = c } }
+    func tint(_ c: NSColor) { all.forEach { $0.tint = c }; needsDisplay = true }
 
     /// Iconos que dependen del estado: chincheta (delante/detrás) y nube (sincronización).
     func refresh() {
@@ -1235,7 +1249,44 @@ final class StickyToolbar: NSView {
         for b in [color, font, check, clip, emoji] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
     }
 
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) { if let w = window { _ = WindowMover.track(event, in: w) } }
+
+    /// Franja propia: fondo algo más oscuro, línea debajo y separadores entre los tres grupos.
+    override func draw(_ dirtyRect: NSRect) {
+        let ink = close.tint
+        ink.withAlphaComponent(0.10).setFill()
+        bounds.fill()
+        ink.withAlphaComponent(0.30).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+        ink.withAlphaComponent(0.25).setFill()
+        let h: CGFloat = 12, y = (bounds.height - h) / 2
+        for x in [(pinButton.frame.maxX + color.frame.minX) / 2, (emoji.frame.maxX + sync.frame.minX) / 2] {
+            NSRect(x: round(x), y: y, width: 1, height: h).fill()
+        }
+    }
+}
+
+// MARK: Mover la nota arrastrando
+
+enum WindowMover {
+    /// Sigue el ratón tras un clic: si se arrastra más de 3 pt, mueve la nota y devuelve true;
+    /// si se suelta sin moverse, devuelve false (era un clic normal).
+    static func track(_ down: NSEvent, in window: NSWindow) -> Bool {
+        let startMouse = NSEvent.mouseLocation
+        let startOrigin = window.frame.origin
+        var moving = false
+        while let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if e.type == .leftMouseUp { break }
+            let m = NSEvent.mouseLocation
+            if !moving && hypot(m.x - startMouse.x, m.y - startMouse.y) > 3 {
+                moving = true
+                NSCursor.closedHand.push()
+            }
+            if moving { window.setFrameOrigin(NSPoint(x: startOrigin.x + m.x - startMouse.x, y: startOrigin.y + m.y - startMouse.y)) }
+        }
+        if moving { NSCursor.pop() }
+        return moving
+    }
 }
 
 // MARK: Esquina para redimensionar
@@ -1301,7 +1352,27 @@ final class PlaceholderTextView: NSTextView {
             if event.clickCount == 1 { toggleCheckbox(at: i) }
             return      // el segundo clic de un doble clic no desmarca ni selecciona
         }
+        // Mover la nota: arrastrando desde una zona sin texto, o desde cualquier sitio si no la estás editando.
+        // Un clic sin arrastrar pone el cursor ahí, como siempre.
+        if plain, event.clickCount == 1, let w = window,
+           !(w.isKeyWindow && w.firstResponder === self) || isBelowText(p) {
+            if WindowMover.track(event, in: w) { return }
+            w.makeKeyAndOrderFront(nil)
+            w.makeFirstResponder(self)
+            let len = (string as NSString).length
+            let i = isBelowText(p) ? len : min(characterIndexForInsertion(at: p), len)
+            setSelectedRange(NSRange(location: i, length: 0))
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    /// ¿El punto está por debajo de la última línea de texto?
+    private func isBelowText(_ p: NSPoint) -> Bool {
+        guard !string.isEmpty else { return true }
+        guard let tlm = textLayoutManager else { return false }
+        tlm.ensureLayout(for: tlm.documentRange)
+        return p.y > tlm.usageBoundsForTextContainer.maxY + textContainerOrigin.y + 2
     }
 
     /// Posición de la casilla bajo el punto (coordenadas de la vista), si la hay.

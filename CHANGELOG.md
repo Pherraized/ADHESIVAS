@@ -1,5 +1,9 @@
 # ADHESIVAS · historial de versiones
 
+## 1.8 · 30/11/2026 — Mover la nota desde cualquier sitio
+- La nota se mueve arrastrando desde cualquier zona sin texto (márgenes, el hueco bajo el texto, la franja de abajo) y, si no la estás editando, también desde encima del texto. Un clic sin arrastrar pone el cursor donde pinchas. Mientras escribes en ella, arrastrar sobre el texto sigue seleccionando. (Compila; pendiente de que Pablo lo pruebe con el ratón.)
+- La barra de botones se distingue del papel: franja algo más oscura, línea debajo y separadores entre los tres grupos (✕ 📌 | 🎨 Aa ☑ 📎 😀 | ☁︎ ＋) (probado con captura).
+
 ## 1.7 · 29/11/2026 — Categorías, formato, emojis y adjuntos
 - **Categorías:** cada nota puede tener una categoría con emoji, nombre y color (por ejemplo «🟢 MAKERS» en verde o «🔴 BLOQUEADO» en rojo). Se ve arriba en la nota cuando no tienes el ratón encima (probado con captura). Se crean y editan en 🎨 › Categoría, o en el menú ADHESIVAS › Categorías. Al cambiar el color de una categoría cambian todas sus notas.
 - «Nota nueva en ›» (una categoría) y «Ver solo ›» (solo las notas de una categoría, con cuántas hay) en el menú de la app, en el de la barra de menús y en el del Dock. Si estás viendo una categoría, ⌃⌥N crea la nota en esa categoría.
