@@ -1,5 +1,11 @@
 # ADHESIVAS · historial de versiones
 
+## 1.10 · 30/11/2026 — Categorías a la vista
+- Botón 🏷 en la barra para elegir la categoría de cada nota (antes estaba escondida dentro de 🎨). La barra queda: ✕ 📌 | 🏷 🎨 Aa ☑ 📎 😀 | ☁︎ ＋ (probado con captura).
+- La categoría se ve arriba como una etiqueta con fondo y bordes redondeados (probado con captura).
+- Clic derecho sobre la nota: Categoría y Color al principio del menú.
+- Creadas las categorías de Pablo: 🟢 LOCK AND STOCK (verde) y 🔴 MAKERS (rojo).
+
 ## 1.9 · 30/11/2026 — Nota nueva con ⇧⌘N
 - Nota nueva con ⇧⌘N desde cualquier app (lo pidió Pablo: ⌃⌥N no le funcionaba). ⌃⌥N sigue también. Ojo: mientras ADHESIVAS está abierta, ⇧⌘N ya no hace «Nueva carpeta» en el Finder ni «Nueva ventana privada» en Safari o Chrome. (Compila; pendiente de que Pablo lo pruebe con el teclado.)
 

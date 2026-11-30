@@ -105,6 +105,14 @@ final class StickyController: NSObject, NSWindowDelegate, NSTextViewDelegate {
         attachBar.onReveal = { [weak self] in self?.revealAttachment($0) }
         attachBar.onRemove = { [weak self] in self?.removeAttachment($0) }
         textView.onDropFiles = { [weak self] in self?.addFiles($0) }
+        textView.extraMenu = { [weak self] in
+            guard let self else { return [] }
+            let cat = NSMenuItem(title: StickyCategory.find(self.sticky.categoryID).map { "Categoría: \($0.title)" } ?? "Categoría", action: nil, keyEquivalent: "")
+            cat.submenu = self.categoryMenu()
+            let col = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+            col.submenu = self.colorMenu()
+            return [cat, col]
+        }
         attachBar.set(sticky.attachments ?? [])
         layoutText()
         applyStyle()
@@ -944,7 +952,7 @@ final class PaperView: NSView {
     let toolbar = StickyToolbar()
     private let grip = ResizeGrip()
     /// «🟢 MAKERS» en la franja de arriba; se aparta cuando aparece la barra.
-    private let categoryLabel = NSTextField(labelWithString: "")
+    private let categoryLabel = TagView()
     private var tracking: NSTrackingArea?
 
     private static let grain: NSColor = {
@@ -967,7 +975,6 @@ final class PaperView: NSView {
         addSubview(toolbar)
         addSubview(grip)
         toolbar.alphaValue = 0
-        categoryLabel.lineBreakMode = .byTruncatingTail
         categoryLabel.isHidden = true
         layoutChrome()
     }
@@ -996,7 +1003,7 @@ final class PaperView: NSView {
     private func layoutChrome() {
         let p = paperRect
         toolbar.frame = NSRect(x: p.minX, y: p.maxY - PaperInset.bar, width: p.width, height: PaperInset.bar)
-        categoryLabel.frame = NSRect(x: p.minX + 12, y: p.maxY - PaperInset.bar + 5, width: p.width - 24, height: 16)
+        categoryLabel.frame = NSRect(x: p.minX + 10, y: p.maxY - PaperInset.bar + 4, width: p.width - 20, height: 18)
         grip.frame = NSRect(x: p.maxX - 26, y: p.minY - 4, width: 30, height: 30)
     }
 
@@ -1018,8 +1025,8 @@ final class PaperView: NSView {
 
     func setCategory(_ title: String?, ink: NSColor) {
         categoryLabel.isHidden = title == nil
-        categoryLabel.attributedStringValue = NSAttributedString(string: (title ?? "").uppercased(), attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: ink.withAlphaComponent(0.72), .kern: 0.6])
+        categoryLabel.text = (title ?? "").uppercased()
+        categoryLabel.ink = ink
         categoryLabel.alphaValue = 1 - toolbar.alphaValue
     }
 
@@ -1185,14 +1192,15 @@ final class StickyToolbar: NSView {
     weak var controller: StickyController? { didSet { refresh() } }
     private let close = RoundToolButton(symbol: "xmark", tip: "Eliminar nota")
     private let pinButton = RoundToolButton(symbol: "pin.fill", tip: "Delante de todo")
-    private let color = RoundToolButton(symbol: "paintpalette", tip: "Color y categoría")
+    private let color = RoundToolButton(symbol: "paintpalette", tip: "Color")
+    private let tagButton = RoundToolButton(symbol: "tag", tip: "Categoría (etiqueta de la nota)")
     private let font = RoundToolButton(symbol: "textformat", tip: "Formato: título, negrita, cursiva, tabla y tipo de letra")
     private let check = RoundToolButton(symbol: "checklist", tip: "Lista con casillas (⇧⌘L)")
     private let clip = RoundToolButton(symbol: "paperclip", tip: "Adjuntar archivo (⇧⌘A) · también puedes arrastrarlo a la nota")
     private let emoji = RoundToolButton(symbol: "smiley", tip: "Emojis (⌃⌘Espacio)")
     private let sync = RoundToolButton(symbol: "checkmark.icloud", tip: "Sincronización")
     private let add = RoundToolButton(symbol: "plus", tip: "Nota nueva (⇧⌘N)")
-    private var all: [RoundToolButton] { [close, pinButton, color, font, check, clip, emoji, sync, add] }
+    private var all: [RoundToolButton] { [close, pinButton, tagButton, color, font, check, clip, emoji, sync, add] }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1207,6 +1215,9 @@ final class StickyToolbar: NSView {
         clip.onClick = { [weak self] _ in self?.controller?.attachFile() }
         emoji.onClick = { [weak self] b in
             self?.controller?.emojiMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+        }
+        tagButton.onClick = { [weak self] b in
+            self?.controller?.categoryMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
         }
         color.onClick = { [weak self] b in
             self?.controller?.colorMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
@@ -1234,19 +1245,19 @@ final class StickyToolbar: NSView {
         sync.toolTip = c.syncTooltip
     }
 
-    /// Simétrica: ✕ 📌 a la izquierda, 🎨 Aa ☑ 📎 😀 en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
+    /// Simétrica: ✕ 📌 a la izquierda, 🏷 🎨 Aa ☑ 📎 😀 en el centro, ☁︎ ＋ a la derecha. Mismo tamaño y separación.
     override func layout() {
         super.layout()
-        let s: CGFloat = 19, gap: CGFloat = 5, m: CGFloat = 7
+        let s: CGFloat = 18, gap: CGFloat = 4, m: CGFloat = 6
         let y = (bounds.height - s) / 2
         close.frame = NSRect(x: m, y: y, width: s, height: s)
         pinButton.frame = NSRect(x: m + s + gap, y: y, width: s, height: s)
         add.frame = NSRect(x: bounds.maxX - m - s, y: y, width: s, height: s)
         sync.frame = NSRect(x: bounds.maxX - m - 2 * s - gap, y: y, width: s, height: s)
-        // Centro: 🎨 Aa ☑ 📎 😀
-        let cw = 5 * s + 4 * gap
+        // Centro: 🏷 🎨 Aa ☑ 📎 😀
+        let cw = 6 * s + 5 * gap
         var x = bounds.midX - cw / 2
-        for b in [color, font, check, clip, emoji] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
+        for b in [tagButton, color, font, check, clip, emoji] { b.frame = NSRect(x: x, y: y, width: s, height: s); x += s + gap }
     }
 
     override func mouseDown(with event: NSEvent) { if let w = window { _ = WindowMover.track(event, in: w) } }
@@ -1260,7 +1271,7 @@ final class StickyToolbar: NSView {
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
         ink.withAlphaComponent(0.25).setFill()
         let h: CGFloat = 12, y = (bounds.height - h) / 2
-        for x in [(pinButton.frame.maxX + color.frame.minX) / 2, (emoji.frame.maxX + sync.frame.minX) / 2] {
+        for x in [(pinButton.frame.maxX + tagButton.frame.minX) / 2, (emoji.frame.maxX + sync.frame.minX) / 2] {
             NSRect(x: round(x), y: y, width: 1, height: h).fill()
         }
     }
@@ -1340,6 +1351,16 @@ final class PlaceholderTextView: NSTextView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Clic derecho: Categoría y Color arriba, y después lo de siempre (copiar, pegar…).
+    var extraMenu: (() -> [NSMenuItem])?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = super.menu(for: event) ?? NSMenu()
+        let items = extraMenu?() ?? []
+        for (i, it) in items.enumerated() { m.insertItem(it, at: i) }
+        if !items.isEmpty { m.insertItem(.separator(), at: items.count) }
+        return m
+    }
 
     /// Un clic sobre ☐/☑ al principio de línea la marca o desmarca.
     /// Se comprueba el rectángulo real de la casilla, no el índice de inserción: este también acertaba
@@ -1481,5 +1502,28 @@ enum FolderMenu {
             }
             menu.addItem(item)
         }
+    }
+}
+
+// MARK: Etiqueta de categoría
+
+/// «🟢 MAKERS» como una etiqueta: fondo suave con bordes redondeados.
+final class TagView: NSView {
+    var text = "" { didSet { needsDisplay = true } }
+    var ink: NSColor = .black { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !text.isEmpty else { return }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .bold),
+                                                    .foregroundColor: ink.withAlphaComponent(0.8), .kern: 0.5]
+        let str = NSAttributedString(string: text, attributes: attrs)
+        let size = str.size()
+        let w = min(bounds.width, ceil(size.width) + 16)
+        let pill = NSRect(x: 0, y: (bounds.height - 17) / 2, width: w, height: 17)
+        let path = NSBezierPath(roundedRect: pill, xRadius: 8.5, yRadius: 8.5)
+        ink.withAlphaComponent(0.12).setFill(); path.fill()
+        ink.withAlphaComponent(0.25).setStroke(); path.lineWidth = 0.75; path.stroke()
+        str.draw(with: NSRect(x: 8, y: pill.minY + (17 - size.height) / 2, width: w - 16, height: size.height),
+                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
