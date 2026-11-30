@@ -7,7 +7,7 @@
 - Creadas las categorías de Pablo: 🟢 LOCK AND STOCK (verde) y 🔴 MAKERS (rojo).
 
 ## 1.9 · 30/11/2026 — Nota nueva con ⇧⌘N
-- Nota nueva con ⇧⌘N desde cualquier app (lo pidió Pablo: ⌃⌥N no le funcionaba). ⌃⌥N sigue también. Ojo: mientras ADHESIVAS está abierta, ⇧⌘N ya no hace «Nueva carpeta» en el Finder ni «Nueva ventana privada» en Safari o Chrome. (Compila; pendiente de que Pablo lo pruebe con el teclado.)
+- Nota nueva con ⇧⌘N desde cualquier app (lo pidió Pablo: ⌃⌥N no le funcionaba). ⌃⌥N sigue también. Ojo: mientras ADHESIVAS está abierta, ⇧⌘N ya no hace «Nueva carpeta» en el Finder ni «Nueva ventana privada» en Safari o Chrome. (probado: Pablo lo pulsó y la nota salió lista para escribir).
 
 ## 1.8 · 30/11/2026 — Mover la nota desde cualquier sitio
 - La nota se mueve arrastrando desde cualquier zona sin texto (márgenes, el hueco bajo el texto, la franja de abajo) y, si no la estás editando, también desde encima del texto. Un clic sin arrastrar pone el cursor donde pinchas. Mientras escribes en ella, arrastrar sobre el texto sigue seleccionando. (Compila; pendiente de que Pablo lo pruebe con el ratón.)
