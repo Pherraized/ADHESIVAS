@@ -77,8 +77,8 @@ git tag -f v1.6 && git push origin main && git push -f origin v1.6
 8. `device_commit_files` / ediciones en remoto pueden tardar en verse: comprueba con `md5` antes de compilar.
 9. Notas guarda los títulos como negrita grande (≥ 15 px título, ≥ 11 px encabezado) y el subtítulo igual que una negrita: `NotesHTML.formatLine` los deduce así.
 10. Cambiar `body` por script **borra los adjuntos** de la nota: `setBody` en NotesSync los guarda en /private/tmp, cambia el texto y los vuelve a poner. `attachments()` repite cada adjunto: deduplicar por `contentIdentifier`.
-12. La categoría viaja como última línea «#NOMBRE-CON-GUIONES» (`CategoryTag`); Notas la deja como texto, no como etiqueta real.
 11. Formato en el texto como Markdown (`# `, `## `, `**`, `*`), con las marcas ocultas al dibujar.
+12. La categoría viaja como última línea «#NOMBRE-CON-GUIONES» (`CategoryTag`); Notas la deja como texto, no como etiqueta real.
 
 ## Pruebas
 
