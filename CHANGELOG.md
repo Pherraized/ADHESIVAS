@@ -10,7 +10,7 @@
 - Nota nueva con ⇧⌘N desde cualquier app (lo pidió Pablo: ⌃⌥N no le funcionaba). ⌃⌥N sigue también. Ojo: mientras ADHESIVAS está abierta, ⇧⌘N ya no hace «Nueva carpeta» en el Finder ni «Nueva ventana privada» en Safari o Chrome. (probado: Pablo lo pulsó y la nota salió lista para escribir).
 
 ## 1.8 · 30/11/2026 — Mover la nota desde cualquier sitio
-- La nota se mueve arrastrando desde cualquier zona sin texto (márgenes, el hueco bajo el texto, la franja de abajo) y, si no la estás editando, también desde encima del texto. Un clic sin arrastrar pone el cursor donde pinchas. Mientras escribes en ella, arrastrar sobre el texto sigue seleccionando. (Compila; pendiente de que Pablo lo pruebe con el ratón.)
+- La nota se mueve arrastrando desde cualquier zona sin texto (márgenes, el hueco bajo el texto, la franja de abajo) y, si no la estás editando, también desde encima del texto. Un clic sin arrastrar pone el cursor donde pinchas. Mientras escribes en ella, arrastrar sobre el texto sigue seleccionando. (probado por Pablo con el ratón).
 - La barra de botones se distingue del papel: franja algo más oscura, línea debajo y separadores entre los tres grupos (✕ 📌 | 🎨 Aa ☑ 📎 😀 | ☁︎ ＋) (probado con captura).
 
 ## 1.7 · 29/11/2026 — Categorías, formato, emojis y adjuntos
@@ -19,7 +19,7 @@
 - **Colores:** nuevo rojo y «Otro color…» para elegir cualquiera (probado con captura).
 - **Formato mínimo:** botón Aa › Título (⌥⌘1), Encabezado (⌥⌘2), Texto normal (⌥⌘0), Negrita (⌘B) y Cursiva (⌘I). Las marcas no se ven en la nota (probado con captura). En Notas salen como título, negrita y cursiva de verdad, y lo que pongas en negrita o cursiva en Notas llega a la adhesiva (probado en los dos sentidos con Notas). No hay «Subtítulo»: Notas lo guarda igual que una negrita y se convertiría en negrita.
 - **Emojis:** botón 😀 con 32 emojis a un clic y «Más emojis y símbolos…» (⌃⌘Espacio). Los nombres de categoría también llevan emoji.
-- **Adjuntos:** botón 📎 (⇧⌘A), o arrastra o pega archivos en la nota. Salen abajo como etiquetas: clic para abrir, clic derecho para mostrar en el Finder o quitar. Se guardan también en Notas como adjuntos reales (probado con Notas). Los que añadas en Notas o en el iPhone aparecen en la adhesiva (probado); al pulsarlos se abre la nota en Notas.
+- **Adjuntos:** botón 📎 (⇧⌘A), o arrastra o pega archivos en la nota (arrastrar, probado por Pablo). Salen abajo como etiquetas: clic para abrir, clic derecho para mostrar en el Finder o quitar. Se guardan también en Notas como adjuntos reales (probado con Notas). Los que añadas en Notas o en el iPhone aparecen en la adhesiva (probado); al pulsarlos se abre la nota en Notas.
 - **Arreglado un fallo grave que ya existía:** al escribir en una adhesiva, Notas borraba los adjuntos de esa nota (por ejemplo una foto añadida en el iPhone). Ahora se apartan antes de cambiar el texto y se vuelven a poner (probado con Notas).
 - Atajos ⌃⌥N y ⌃⌥S registrados de otra forma más fiable, y cada pulsación queda anotada en el registro (Consola) para poder ver si llega.
 - La barra de la nota ahora es: ✕ 📌 | 🎨 Aa ☑ 📎 😀 | ☁︎ ＋. La tabla está en Aa (o ⌥⌘T). Las notas tienen un ancho mínimo de 250.
